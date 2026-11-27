@@ -238,6 +238,11 @@ public static class SongHealthGroups
 
     private static string RepairedReason(string s)
     {
+        if (s.Contains(SongHealthChecker.SilenceTrimmed, StringComparison.OrdinalIgnoreCase))
+        {
+            var frames = Number(s, "damaged packet") is { } p ? $"{p} bad CDG frames; " : "";
+            return frames + SongHealthChecker.SilenceTrimmed;
+        }
         if (s.StartsWith("Malformed data", StringComparison.OrdinalIgnoreCase))
         {
             return "malformed MIDI data, cleaned up";

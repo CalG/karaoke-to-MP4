@@ -18,8 +18,67 @@ public static class Mp3Silence
     /// <summary>The MP3's length and how much of its end is silent.</summary>
     public static (TimeSpan Duration, TimeSpan TrailingSilence) Measure(ReadOnlySpan<byte> mp3)
     {
-        var pos = SkipId3v2(mp3);
         double seconds = 0, quietRun = 0;
+        foreach (var (_, frameSeconds, silent) in Frames(mp3))
+        {
+            seconds += frameSeconds;
+            quietRun = silent ? quietRun + frameSeconds : 0;
+        }
+        return (TimeSpan.FromSeconds(seconds), TimeSpan.FromSeconds(quietRun));
+    }
+
+    /// <summary>
+    /// When an MP3 runs on past the graphics (<paramref name="graphics"/> long) and all of the extra is
+    /// silence (give or take <paramref name="grace"/>): where to end it - <paramref name="kept"/> into the
+    /// silence after the lyrics. Null when it shouldn't be trimmed (no silence, sound after the lyrics,
+    /// or nothing to gain).
+    /// </summary>
+    public static TimeSpan? TrimPoint(ReadOnlySpan<byte> mp3, TimeSpan graphics, TimeSpan grace, TimeSpan kept)
+    {
+        var (duration, silence) = Measure(mp3);
+        if (duration <= graphics || silence <= TimeSpan.Zero || duration - graphics > silence + grace)
+        {
+            return null;
+        }
+        var silenceStart = duration - silence;
+        var end = (silenceStart > graphics ? silenceStart : graphics) + kept;
+        return end < duration - TimeSpan.FromSeconds(0.5) ? end : null;
+    }
+
+    /// <summary>
+    /// The MP3 cut at <paramref name="end"/>, on a frame boundary and without re-encoding (the audio is
+    /// untouched): its leading ID3v2 tag and the frames that start before <paramref name="end"/>, then
+    /// any ID3v1 tag from the original end.
+    /// </summary>
+    public static byte[] TrimAfter(ReadOnlySpan<byte> mp3, TimeSpan end)
+    {
+        double seconds = 0;
+        var cut = mp3.Length;
+        foreach (var (pos, frameSeconds, _) in Frames(mp3))
+        {
+            if (seconds >= end.TotalSeconds)
+            {
+                cut = pos;
+                break;
+            }
+            seconds += frameSeconds;
+        }
+        var id3v1 = mp3.Length >= 128 && mp3[^128] == 'T' && mp3[^127] == 'A' && mp3[^126] == 'G' ? mp3[^128..] : default;
+        if (cut >= mp3.Length - id3v1.Length)
+        {
+            return mp3.ToArray();
+        }
+        var result = new byte[cut + id3v1.Length];
+        mp3[..cut].CopyTo(result);
+        id3v1.CopyTo(result.AsSpan(cut));
+        return result;
+    }
+
+    /// <summary>Every Layer III frame: where it starts, how long it plays, and whether it's silent.</summary>
+    private static List<(int Position, double Seconds, bool Silent)> Frames(ReadOnlySpan<byte> mp3)
+    {
+        var frames = new List<(int, double, bool)>();
+        var pos = SkipId3v2(mp3);
         while (pos + 4 <= mp3.Length)
         {
             if (Frame(mp3, pos) is not { } frame)
@@ -27,12 +86,10 @@ public static class Mp3Silence
                 pos++; // not a frame here (junk, tags): look further
                 continue;
             }
-            var frameSeconds = (double)frame.Samples / frame.Rate;
-            seconds += frameSeconds;
-            quietRun = IsSilent(mp3, pos, frame) ? quietRun + frameSeconds : 0;
+            frames.Add((pos, (double)frame.Samples / frame.Rate, IsSilent(mp3, pos, frame)));
             pos += frame.Length;
         }
-        return (TimeSpan.FromSeconds(seconds), TimeSpan.FromSeconds(quietRun));
+        return frames;
     }
 
     private readonly record struct FrameInfo(int Length, int Samples, int Rate, bool Mpeg1, bool Mono, bool Crc);

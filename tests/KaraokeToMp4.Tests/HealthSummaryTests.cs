@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Text;
 using KaraokeToMp4.Audio;
 using KaraokeToMp4.Health;
@@ -167,21 +168,86 @@ public class Mp3SilenceTests
         Assert.InRange(Mp3Silence.Measure(quiet).TrailingSilence.TotalSeconds, 0, 0.1);
     }
 
+    private static string MakeSong(TempDir dir, int lyricsSeconds, string mp3Args)
+    {
+        File.WriteAllBytes(dir.File("song.cdg"), new byte[24 * 300 * lyricsSeconds]); // no error-correction data
+        return Ffmpeg(("-f lavfi -i " + mp3Args + " -c:a libmp3lame -b:a 128k").Split(' ').Append(dir.File("song.mp3")).ToArray())
+            ? dir.File("song.cdg") : "";
+    }
+
     [Fact]
-    public void HealthCheck_CdgShorterThanTheMp3_IsFine_WhenTheRestIsSilence()
+    public void HealthCheck_SilenceAfterTheLyrics_IsRepairable_TimeMismatchedSilenceTrimmed()
     {
         using var dir = new TempDir();
-        // 10 s of graphics with no error-correction data; the MP3 is 10 s of tone + 6 s of silence.
-        File.WriteAllBytes(dir.File("song.cdg"), new byte[24 * 300 * 10]);
-        if (!Ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=10:sample_rate=44100", "-af", "apad=pad_dur=6",
-                "-c:a", "libmp3lame", "-b:a", "128k", dir.File("song.mp3"))) return;
-        var health = SongHealthChecker.Check(dir.File("song.cdg"));
-        Assert.Equal(SongHealthStatus.CannotVerify, health.Status);
+        // 10 s of lyrics; the MP3 is 10 s of music + 6 s of silence.
+        var cdg = MakeSong(dir, 10, "sine=frequency=440:duration=10:sample_rate=44100 -af apad=pad_dur=6");
+        if (cdg == "") return;
+        var health = SongHealthChecker.Check(cdg);
+        Assert.Equal(SongHealthStatus.Repairable, health.Status);
         Assert.Contains(health.Details, d => d.Contains("all of it silence"));
-        Assert.Equal("no error-correction data", SongHealthGroups.Classify(health).Reason);
+        var summary = SongHealthGroups.Classify(health);
+        Assert.Equal(HealthGroup.ErrorRepaired, summary.Group);
+        Assert.Equal("time mismatched, silence trimmed", summary.Reason);
+        Assert.False(summary.BlocksPlaying);
+    }
 
-        // Music to the end instead: the lyrics really do end early.
-        Ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=16:sample_rate=44100", "-c:a", "libmp3lame", "-b:a", "128k", dir.File("song.mp3"));
-        Assert.Equal(SongHealthGroups.CdgShorterReason, SongHealthGroups.Check(dir.File("song.cdg")).Reason);
+    [Fact]
+    public void HealthCheck_MusicAfterTheLyrics_IsStillCdgShorter()
+    {
+        using var dir = new TempDir();
+        var cdg = MakeSong(dir, 10, "sine=frequency=440:duration=16:sample_rate=44100");
+        if (cdg == "") return;
+        Assert.Equal(SongHealthGroups.CdgShorterReason, SongHealthGroups.Check(cdg).Reason);
+    }
+
+    [Fact]
+    public void Repair_TrimsTheMp3ToOneSecondIntoTheSilence_KeepingABackup()
+    {
+        using var dir = new TempDir();
+        var cdg = MakeSong(dir, 10, "sine=frequency=440:duration=10:sample_rate=44100 -af apad=pad_dur=6");
+        if (cdg == "") return;
+        var before = File.ReadAllBytes(dir.File("song.mp3"));
+
+        SongHealthChecker.Repair(cdg);
+
+        var after = File.ReadAllBytes(dir.File("song.mp3"));
+        Assert.Equal(before, File.ReadAllBytes(dir.File("song.mp3.bak")));
+        var (duration, silence) = Mp3Silence.Measure(after);
+        Assert.InRange(duration.TotalSeconds, 10.8, 11.3);   // the lyrics + 1 s
+        Assert.InRange(silence.TotalSeconds, 0.6, 1.3);
+        Assert.Equal(HealthGroup.PlayableNotVerified, SongHealthGroups.Check(cdg).Group); // now only "no error-correction data"
+    }
+
+    [Fact]
+    public void Repair_TrimsTheMp3InsideAZip()
+    {
+        using var dir = new TempDir();
+        var cdg = MakeSong(dir, 10, "sine=frequency=440:duration=10:sample_rate=44100 -af apad=pad_dur=6");
+        if (cdg == "") return;
+        var zipPath = dir.File("song.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            zip.CreateEntryFromFile(dir.File("song.mp3"), "Artist - Title.mp3");
+            zip.CreateEntryFromFile(cdg, "Artist - Title.cdg");
+        }
+        Assert.Equal(SongHealthStatus.Repairable, SongHealthChecker.Check(zipPath).Status);
+
+        SongHealthChecker.Repair(zipPath);
+
+        Assert.True(File.Exists(zipPath + ".bak"));
+        using var repaired = System.IO.Compression.ZipFile.OpenRead(zipPath);
+        using var stream = repaired.GetEntry("Artist - Title.mp3")!.Open();
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        Assert.InRange(Mp3Silence.Measure(copy.ToArray()).Duration.TotalSeconds, 10.8, 11.3);
+    }
+
+    [Fact]
+    public void TrimAfter_CutsOnAFrameBoundary_WithoutReencoding()
+    {
+        if (Mp3("sine=frequency=440:duration=10:sample_rate=44100", "-af", "apad=pad_dur=6") is not { } mp3) return;
+        var trimmed = Mp3Silence.TrimAfter(mp3, TimeSpan.FromSeconds(11));
+        Assert.True(trimmed.AsSpan(0, trimmed.Length - 200).SequenceEqual(mp3.AsSpan(0, trimmed.Length - 200))); // same bytes, just fewer
+        Assert.InRange(Mp3Silence.Measure(trimmed).Duration.TotalSeconds, 10.95, 11.1);
     }
 }

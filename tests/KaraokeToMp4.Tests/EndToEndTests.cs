@@ -186,6 +186,36 @@ public class EndToEndTests
         Assert.DoesNotContain("comment=", Tags(dir.File("plain.mp4")));
     }
 
+    [Fact]
+    public async Task Mp3Cdg_TrailingSilenceAfterTheLyrics_IsTrimmedToOneSecond()
+    {
+        if (!HasFfmpeg) return;
+        using var dir = new TempDir();
+        var mp3 = dir.File("Song.mp3");
+        MakeTone(mp3, 3, "-af", "apad=pad_dur=6");          // 3 s of music, then 6 s of silence
+        TestFiles.WriteTemp(dir.Path, "Song.cdg", TestFiles.SimpleCdg(3));
+
+        await new KaraokeConverter(SmallOptions()).ConvertAsync(mp3, dir.File("trimmed.mp4"));
+        AssertValidMp4(dir.File("trimmed.mp4"), 320, 240, expectedSeconds: 4); // the lyrics + 1 s of silence
+
+        var keep = SmallOptions();
+        keep.TrimTrailingSilence = false;
+        await new KaraokeConverter(keep).ConvertAsync(mp3, dir.File("whole.mp4"));
+        AssertValidMp4(dir.File("whole.mp4"), 320, 240, expectedSeconds: 9);
+    }
+
+    [Fact]
+    public async Task Mp3Cdg_MusicAfterTheLyrics_IsKept()
+    {
+        if (!HasFfmpeg) return;
+        using var dir = new TempDir();
+        var mp3 = dir.File("Song.mp3");
+        MakeTone(mp3, 8);                                    // music all the way, past the 3 s of lyrics
+        TestFiles.WriteTemp(dir.Path, "Song.cdg", TestFiles.SimpleCdg(3));
+        await new KaraokeConverter(SmallOptions()).ConvertAsync(mp3, dir.File("out.mp4"));
+        AssertValidMp4(dir.File("out.mp4"), 320, 240, expectedSeconds: 8);
+    }
+
     // ---- helpers ----
 
     private sealed class SyncProgress(Action<ConversionProgress> report) : IProgress<ConversionProgress>
