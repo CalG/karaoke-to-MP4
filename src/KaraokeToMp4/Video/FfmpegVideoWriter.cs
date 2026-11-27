@@ -191,6 +191,7 @@ internal sealed class FfmpegVideoWriter : IAsyncDisposable
         if (info?.HasTitle == true) yield return ("title", OneLine(info.Title!));
         if (info?.HasArtist == true) yield return ("artist", OneLine(info.Artist!));
         if (!string.IsNullOrWhiteSpace(options.MetadataGenre)) yield return ("genre", OneLine(options.MetadataGenre));
+        if (!string.IsNullOrWhiteSpace(options.MetadataComment)) yield return ("comment", OneLine(options.MetadataComment));
     }
 
     private static string OneLine(string s) => string.Join(' ', s.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)).Trim();

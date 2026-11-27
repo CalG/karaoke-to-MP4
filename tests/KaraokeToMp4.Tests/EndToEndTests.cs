@@ -164,6 +164,28 @@ public class EndToEndTests
             () => new KaraokeConverter(SmallOptions()).ConvertAsync(mp3, dir.File("c.mp4"), null, cts.Token));
     }
 
+    [Fact]
+    public async Task Conversion_WritesTheHealthCheckAsTheCommentTag()
+    {
+        if (!HasFfmpeg) return;
+        using var dir = new TempDir();
+        var mp3 = dir.File("Song.mp3");
+        MakeTone(mp3, 3);
+        TestFiles.WriteTemp(dir.Path, "Song.cdg", TestFiles.SimpleCdg(3));
+        var output = dir.File("out.mp4");
+
+        await new KaraokeConverter(SmallOptions()).ConvertAsync(mp3, output);
+
+        Assert.Contains("comment=KaraokeToMp4: ", Tags(output));
+        var health = Health.HealthSummary.FromTag(Metadata.Mp4Tags.ReadComment(output));
+        Assert.NotNull(health);
+
+        var noTag = SmallOptions();
+        noTag.WriteHealthTag = false;
+        await new KaraokeConverter(noTag).ConvertAsync(mp3, dir.File("plain.mp4"));
+        Assert.DoesNotContain("comment=", Tags(dir.File("plain.mp4")));
+    }
+
     // ---- helpers ----
 
     private sealed class SyncProgress(Action<ConversionProgress> report) : IProgress<ConversionProgress>

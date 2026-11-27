@@ -1,0 +1,137 @@
+namespace KaraokeToMp4.Audio;
+
+/// <summary>
+/// Measures how much of the end of an MP3 is silence, without decoding it: each Layer III frame's side
+/// information says how much sound data each granule carries, and an encoder writes silence as
+/// granules with (next to) no data. Quiet music still carries data, so it isn't mistaken for silence.
+/// </summary>
+public static class Mp3Silence
+{
+    // Bitrates (kbit/s) by index: MPEG-1 Layer III, and MPEG-2 / 2.5 Layer III.
+    private static readonly int[] BitratesV1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+    private static readonly int[] BitratesV2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+    private static readonly int[] RatesV1 = [44100, 48000, 32000, 0];
+
+    /// <summary>A granule with no more sound data than this is silent.</summary>
+    private const int EmptyBits = 40;
+
+    /// <summary>The MP3's length and how much of its end is silent.</summary>
+    public static (TimeSpan Duration, TimeSpan TrailingSilence) Measure(ReadOnlySpan<byte> mp3)
+    {
+        var pos = SkipId3v2(mp3);
+        double seconds = 0, quietRun = 0;
+        while (pos + 4 <= mp3.Length)
+        {
+            if (Frame(mp3, pos) is not { } frame)
+            {
+                pos++; // not a frame here (junk, tags): look further
+                continue;
+            }
+            var frameSeconds = (double)frame.Samples / frame.Rate;
+            seconds += frameSeconds;
+            quietRun = IsSilent(mp3, pos, frame) ? quietRun + frameSeconds : 0;
+            pos += frame.Length;
+        }
+        return (TimeSpan.FromSeconds(seconds), TimeSpan.FromSeconds(quietRun));
+    }
+
+    private readonly record struct FrameInfo(int Length, int Samples, int Rate, bool Mpeg1, bool Mono, bool Crc);
+
+    private static FrameInfo? Frame(ReadOnlySpan<byte> d, int pos)
+    {
+        if (d[pos] != 0xFF || (d[pos + 1] & 0xE0) != 0xE0)
+        {
+            return null;
+        }
+        var version = (d[pos + 1] >> 3) & 3; // 3 = MPEG-1, 2 = MPEG-2, 0 = MPEG-2.5
+        var layer = (d[pos + 1] >> 1) & 3;   // 1 = Layer III
+        if (version == 1 || layer != 1)
+        {
+            return null;
+        }
+        var bitrateIndex = d[pos + 2] >> 4;
+        var rateIndex = (d[pos + 2] >> 2) & 3;
+        if (bitrateIndex is 0 or 15 || rateIndex == 3)
+        {
+            return null;
+        }
+        var mpeg1 = version == 3;
+        var rate = RatesV1[rateIndex] / (mpeg1 ? 1 : version == 2 ? 2 : 4);
+        var bitrate = (mpeg1 ? BitratesV1 : BitratesV2)[bitrateIndex] * 1000;
+        var padding = (d[pos + 2] >> 1) & 1;
+        var samples = mpeg1 ? 1152 : 576;
+        var length = samples / 8 * bitrate / rate + padding;
+        if (length < 21 || pos + length > d.Length)
+        {
+            return null;
+        }
+        // The next frame should start right after this one (or the file end): guards against false syncs.
+        if (pos + length + 1 < d.Length && (d[pos + length] != 0xFF || (d[pos + length + 1] & 0xE0) != 0xE0)
+            && pos + length + 128 < d.Length && !(d[pos + length] == 'T' && d[pos + length + 1] == 'A'))
+        {
+            return null;
+        }
+        var mono = (d[pos + 3] >> 6) == 3;
+        var crc = (d[pos + 1] & 1) == 0;
+        return new FrameInfo(length, samples, rate, mpeg1, mono, crc);
+    }
+
+    /// <summary>Reads each granule / channel's data size and global gain from the side information.</summary>
+    private static bool IsSilent(ReadOnlySpan<byte> d, int pos, FrameInfo f)
+    {
+        var bits = new BitReader(d[(pos + 4 + (f.Crc ? 2 : 0))..]);
+        var channels = f.Mono ? 1 : 2;
+        if (f.Mpeg1)
+        {
+            bits.Skip(9 + (f.Mono ? 5 : 3) + 4 * channels); // main_data_begin, private bits, scfsi
+        }
+        else
+        {
+            bits.Skip(8 + (f.Mono ? 1 : 2));
+        }
+        var granules = f.Mpeg1 ? 2 : 1;
+        for (var g = 0; g < granules; g++)
+        {
+            for (var c = 0; c < channels; c++)
+            {
+                var part23 = bits.Read(12);
+                bits.Skip(9 + 8); // big_values, global_gain
+                if (part23 > EmptyBits)
+                {
+                    return false; // this granule carries sound
+                }
+                bits.Skip((f.Mpeg1 ? 4 : 9) + 1 + 22 + (f.Mpeg1 ? 3 : 2)); // the rest of this granule / channel
+            }
+        }
+        return true;
+    }
+
+    private static int SkipId3v2(ReadOnlySpan<byte> d)
+    {
+        if (d.Length >= 10 && d[0] == 'I' && d[1] == 'D' && d[2] == '3')
+        {
+            var size = (d[6] & 0x7F) << 21 | (d[7] & 0x7F) << 14 | (d[8] & 0x7F) << 7 | (d[9] & 0x7F);
+            return Math.Min(d.Length, 10 + size + ((d[5] & 0x10) != 0 ? 10 : 0));
+        }
+        return 0;
+    }
+
+    private ref struct BitReader(ReadOnlySpan<byte> data)
+    {
+        private readonly ReadOnlySpan<byte> _data = data;
+        private int _bit;
+
+        public int Read(int count)
+        {
+            var value = 0;
+            for (var i = 0; i < count; i++, _bit++)
+            {
+                var b = _bit >> 3;
+                value = (value << 1) | (b < _data.Length ? (_data[b] >> (7 - (_bit & 7))) & 1 : 0);
+            }
+            return value;
+        }
+
+        public void Skip(int count) => _bit += count;
+    }
+}

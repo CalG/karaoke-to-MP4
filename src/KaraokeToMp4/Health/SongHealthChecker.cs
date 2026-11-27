@@ -344,6 +344,17 @@ public static class SongHealthChecker
         }
 
         var diff = report.Duration - mp3.Duration;
+        if (diff < TimeSpan.Zero && diff.Duration() > LengthTolerance(mp3.Duration))
+        {
+            // The graphics end first. Many rips carry a few seconds of silence at the end of the MP3:
+            // if that's all that plays after the lyrics (give or take SilenceGrace), the lengths agree.
+            var silence = Audio.Mp3Silence.Measure(audio).TrailingSilence;
+            if (silence > TimeSpan.Zero && -diff <= silence + SilenceGrace)
+            {
+                details.Add($"The MP3 runs {(-diff).TotalSeconds:F0} s past the graphics, all of it silence ({silence.TotalSeconds:F0} s of silence at the end).");
+                return problems;
+            }
+        }
         if (diff.Duration() > LengthTolerance(report.Duration > mp3.Duration ? report.Duration : mp3.Duration))
         {
             problems.Add(diff > TimeSpan.Zero
@@ -352,6 +363,12 @@ public static class SongHealthChecker
         }
         return problems;
     }
+
+    /// <summary>
+    /// When the MP3 runs past the graphics, how much sound (not silence) it may play after the lyrics
+    /// end and still count as the same length. Default 2 s.
+    /// </summary>
+    public static TimeSpan SilenceGrace { get; set; } = TimeSpan.FromSeconds(2);
 
     /// <summary>Allowed difference between the .cdg and MP3 lengths before one of them counts as cut off.</summary>
     private static TimeSpan LengthTolerance(TimeSpan length) =>

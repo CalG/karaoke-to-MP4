@@ -134,26 +134,53 @@ public sealed class KaraokeConverter
 
         var format = DetectFormat(inputPath);
         var ext = Path.GetExtension(inputPath).ToLowerInvariant();
+        var options = WithHealthTag(inputPath, format, ext);
         switch (format)
         {
             case KaraokeFormat.Mp3Cdg when ext != ".cdg" && ArchiveSniffer.IsArchiveFile(inputPath):
-                return new CdgConverter(_options).ConvertZipAsync(inputPath, outputPath, progress, cancellationToken, songInfo);
+                return new CdgConverter(options).ConvertZipAsync(inputPath, outputPath, progress, cancellationToken, songInfo);
 
             case KaraokeFormat.Mp3Cdg when ext == ".cdg":
                 var audio = CdgConverter.FindAudioForCdg(inputPath)
                     ?? throw new KaraokeConversionException($"No audio file found next to '{inputPath}'.");
-                return new CdgConverter(_options).ConvertAsync(audio, inputPath, outputPath, progress, cancellationToken, songInfo);
+                return new CdgConverter(options).ConvertAsync(audio, inputPath, outputPath, progress, cancellationToken, songInfo);
 
             case KaraokeFormat.Mp3Cdg:
                 var cdg = CdgConverter.FindCdgForAudio(inputPath)!;
-                return new CdgConverter(_options).ConvertAsync(inputPath, cdg, outputPath, progress, cancellationToken, songInfo);
+                return new CdgConverter(options).ConvertAsync(inputPath, cdg, outputPath, progress, cancellationToken, songInfo);
 
             case KaraokeFormat.Kar:
             case KaraokeFormat.MidiWithLyrics:
-                return new MidiKaraokeConverter(_options).ConvertAsync(inputPath, outputPath, progress, cancellationToken, songInfo);
+                return new MidiKaraokeConverter(options).ConvertAsync(inputPath, outputPath, progress, cancellationToken, songInfo);
 
             default:
                 throw new KaraokeConversionException(DescribeUnsupported(inputPath));
+        }
+    }
+
+    /// <summary>
+    /// The options for this conversion: with the song health check's result as the comment tag, when
+    /// <see cref="ConversionOptions.WriteHealthTag"/> is on and no comment was given.
+    /// </summary>
+    private ConversionOptions WithHealthTag(string inputPath, KaraokeFormat format, string ext)
+    {
+        if (!_options.WriteMetadata || !_options.WriteHealthTag || !string.IsNullOrWhiteSpace(_options.MetadataComment))
+        {
+            return _options;
+        }
+        try
+        {
+            // An MP3 with its .cdg is checked through the .cdg (the pair).
+            var checkPath = format == KaraokeFormat.Mp3Cdg && ext != ".cdg" && !ArchiveSniffer.IsArchiveFile(inputPath)
+                ? CdgConverter.FindCdgForAudio(inputPath) ?? inputPath
+                : inputPath;
+            var options = _options.Clone();
+            options.MetadataComment = Health.SongHealthGroups.Check(checkPath).ToTag();
+            return options;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return _options; // a check that can't run never stops a conversion
         }
     }
 
