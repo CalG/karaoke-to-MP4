@@ -381,11 +381,16 @@ public static class SongHealthChecker
             details.Add($"The MP3 ends in {(mp3.Duration - cut + SilenceKept).TotalSeconds:F0} s of silence: " +
                         $"converting trims it to {SilenceKept.TotalSeconds:0} s (ending at {cut:m\\:ss}).");
         }
+        // Graphics shorter than the music is normal on many discs (SoundChoice ends on its logo and the
+        // player leaves it up). It can't be told from a .cdg cut off at a page change or an instrumental
+        // break without reading the picture, so it's reported, not called damage. (A download cut off
+        // mid-way usually also leaves a partial packet, which is reported as damage.)
         if (diff.Duration() > LengthTolerance(report.Duration > mp3.Duration ? report.Duration : mp3.Duration))
         {
             problems.Add(diff > TimeSpan.Zero
                 ? $"the MP3 is {diff.TotalSeconds:F0} s shorter than the graphics ({mp3.Duration:m\\:ss} vs {report.Duration:m\\:ss}): the audio is probably cut off"
-                : $"the graphics are {(-diff).TotalSeconds:F0} s shorter than the MP3 ({report.Duration:m\\:ss} vs {mp3.Duration:m\\:ss}): the .cdg is probably cut off");
+                : $"the graphics are {(-diff).TotalSeconds:F0} s shorter than the MP3 ({report.Duration:m\\:ss} vs {mp3.Duration:m\\:ss}): " +
+                  "usually a closing screen (a logo) left up while the music plays out - if the lyrics stop before the singing does, the .cdg is cut off");
         }
         return problems;
     }
