@@ -7,7 +7,12 @@ namespace KaraokeToMp4.Audio;
 /// <param name="DamagedBytes">Bytes inside the audio that weren't part of a valid frame.</param>
 /// <param name="DamagedSections">Number of places where the frame sequence was broken and had to be re-found.</param>
 /// <param name="EndsMidFrame">True when the last frame is cut off.</param>
-public sealed record Mp3Report(int Frames, TimeSpan Duration, long AudioBytes, long DamagedBytes, int DamagedSections, bool EndsMidFrame)
+/// <param name="TrailingBytes">
+/// Bytes after the last frame that aren't audio (other data some programs append). Not damage: audio
+/// lost at the end shows up as a short duration instead.
+/// </param>
+public sealed record Mp3Report(int Frames, TimeSpan Duration, long AudioBytes, long DamagedBytes, int DamagedSections, bool EndsMidFrame,
+    long TrailingBytes = 0)
 {
     /// <summary>
     /// A description of what's wrong, or null when the audio looks intact. Small amounts of junk (a few
@@ -68,6 +73,7 @@ public static class Mp3Inspector
         int frames = 0;
         double seconds = 0;
         bool endsMidFrame = false;
+        long trailing = 0;
 
         while (pos < end)
         {
@@ -88,17 +94,17 @@ public static class Mp3Inspector
 
             // Lost the frame sequence: look for the next good frame.
             int next = FindSync(data, pos + 1, end, first);
-            sections++;
             if (next < 0)
             {
-                damaged += end - pos;
+                trailing = end - pos; // no more audio: other data appended after it
                 break;
             }
+            sections++;
             damaged += next - pos;
             pos = next;
         }
 
-        return new Mp3Report(frames, TimeSpan.FromSeconds(seconds), audioBytes, damaged, sections, endsMidFrame);
+        return new Mp3Report(frames, TimeSpan.FromSeconds(seconds), audioBytes, damaged, sections, endsMidFrame, trailing);
     }
 
     private static Frame? Parse(ReadOnlySpan<byte> d, int pos)

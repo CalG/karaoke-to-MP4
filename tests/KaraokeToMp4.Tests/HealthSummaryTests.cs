@@ -201,7 +201,7 @@ public class Mp3SilenceTests
     }
 
     [Fact]
-    public void Repair_TrimsTheMp3ToOneSecondIntoTheSilence_KeepingABackup()
+    public void Repair_LeavesTwoSecondsOfSilence_KeepingABackup()
     {
         using var dir = new TempDir();
         var cdg = MakeSong(dir, 10, "sine=frequency=440:duration=10:sample_rate=44100 -af apad=pad_dur=6");
@@ -213,8 +213,8 @@ public class Mp3SilenceTests
         var after = File.ReadAllBytes(dir.File("song.mp3"));
         Assert.Equal(before, File.ReadAllBytes(dir.File("song.mp3.bak")));
         var (duration, silence) = Mp3Silence.Measure(after);
-        Assert.InRange(duration.TotalSeconds, 10.8, 11.3);   // the lyrics + 1 s
-        Assert.InRange(silence.TotalSeconds, 0.6, 1.3);
+        Assert.InRange(duration.TotalSeconds, 11.8, 12.3);   // the lyrics + 2 s
+        Assert.InRange(silence.TotalSeconds, 1.6, 2.3);
         Assert.Equal(HealthGroup.PlayableNotVerified, SongHealthGroups.Check(cdg).Group); // now only "no error-correction data"
     }
 
@@ -239,7 +239,74 @@ public class Mp3SilenceTests
         using var stream = repaired.GetEntry("Artist - Title.mp3")!.Open();
         using var copy = new MemoryStream();
         stream.CopyTo(copy);
-        Assert.InRange(Mp3Silence.Measure(copy.ToArray()).Duration.TotalSeconds, 10.8, 11.3);
+        Assert.InRange(Mp3Silence.Measure(copy.ToArray()).Duration.TotalSeconds, 11.8, 12.3);
+    }
+
+    [Fact]
+    public void HealthCheck_AFadeOutPastTheLyrics_ThenSilence_IsStillSilenceTrimmed()
+    {
+        using var dir = new TempDir();
+        // 10 s of lyrics; the music runs 2.5 s longer (a fade-out), then 6 s of silence.
+        var cdg = MakeSong(dir, 10, "sine=frequency=440:duration=12.5:sample_rate=44100 -af apad=pad_dur=6");
+        if (cdg == "") return;
+        var health = SongHealthChecker.Check(cdg);
+        Assert.Equal(SongHealthStatus.Repairable, health.Status);
+        Assert.Contains(health.Details, d => d.Contains("fade-out"));
+        var end = Mp3Silence.TrimPoint(File.ReadAllBytes(dir.File("song.mp3")), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(2));
+        Assert.InRange(end!.Value.TotalSeconds, 14.3, 14.8);  // the music + 2 s: the fade-out isn't cut
+
+        SongHealthChecker.Repair(cdg);                          // 4.5 s past the lyrics now: no longer a mismatch
+        var after = SongHealthChecker.Check(cdg);
+        Assert.Equal(SongHealthStatus.CannotVerify, after.Status);
+        Assert.Contains(after.Details, d => d.Contains("already trimmed"));
+    }
+
+    [Fact]
+    public void MusicLongPastTheLyrics_ThenSilence_KeepsTheMusic_AndTrimsOnlyTheSilence()
+    {
+        using var dir = new TempDir();
+        var cdg = MakeSong(dir, 10, "sine=frequency=440:duration=20:sample_rate=44100 -af apad=pad_dur=8");
+        if (cdg == "") return;
+        var health = SongHealthChecker.Check(cdg);
+        Assert.Equal(SongHealthGroups.CdgShorterReason, SongHealthGroups.Classify(health).Reason);
+        Assert.Contains(health.Details, d => d.Contains("converting trims it to 2 s"));
+        var end = Mp3Silence.TrimPoint(File.ReadAllBytes(dir.File("song.mp3")), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(2));
+        Assert.InRange(end!.Value.TotalSeconds, 21.8, 22.3);
+    }
+
+    [Fact]
+    public void SilentFramesPaddedWithFillerBits_AreStillSilence()
+    {
+        // Some encoders fill silent frames at a constant bitrate: part2_3_length says 3056 bits, but there
+        // are no big values. Patch a LAME file's silent frames to look like that.
+        if (Mp3("sine=frequency=440:duration=4:sample_rate=44100", "-af", "apad=pad_dur=6") is not { } mp3) return;
+        var before = Mp3Silence.Measure(mp3).TrailingSilence;
+        var patched = (byte[])mp3.Clone();
+        for (var pos = 0; pos + 8 < patched.Length; pos++)
+        {
+            if (patched[pos] != 0xFF || (patched[pos + 1] & 0xE6) != 0xE2) continue; // MPEG-1 Layer III sync
+            var side = pos + 4 + ((patched[pos + 1] & 1) == 0 ? 2 : 0);
+            if (ReadBits(patched, side, 20 + 12, 9) == 0 && ReadBits(patched, side, 20, 12) <= 40)
+                WriteBits(patched, side, 20, 12, 3056); // granule 0, channel 0 (stereo: after 9 + 3 + 8 bits)
+        }
+        Assert.InRange(before.TotalSeconds, 5.5, 6.3);
+        Assert.InRange(Mp3Silence.Measure(patched).TrailingSilence.TotalSeconds, before.TotalSeconds - 0.1, before.TotalSeconds + 0.1);
+    }
+
+    private static int ReadBits(byte[] d, int start, int bit, int count)
+    {
+        var v = 0;
+        for (var i = 0; i < count; i++, bit++) v = v << 1 | (d[start + (bit >> 3)] >> (7 - (bit & 7))) & 1;
+        return v;
+    }
+
+    private static void WriteBits(byte[] d, int start, int bit, int count, int value)
+    {
+        for (var i = count - 1; i >= 0; i--, bit++)
+        {
+            var mask = 1 << (7 - (bit & 7));
+            d[start + (bit >> 3)] = (byte)(((value >> i) & 1) != 0 ? d[start + (bit >> 3)] | mask : d[start + (bit >> 3)] & ~mask);
+        }
     }
 
     [Fact]

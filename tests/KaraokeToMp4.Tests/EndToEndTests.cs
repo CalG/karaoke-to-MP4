@@ -187,7 +187,7 @@ public class EndToEndTests
     }
 
     [Fact]
-    public async Task Mp3Cdg_TrailingSilenceAfterTheLyrics_IsTrimmedToOneSecond()
+    public async Task Mp3Cdg_TrailingSilenceAfterTheLyrics_IsTrimmedToTwoSeconds()
     {
         if (!HasFfmpeg) return;
         using var dir = new TempDir();
@@ -196,7 +196,7 @@ public class EndToEndTests
         TestFiles.WriteTemp(dir.Path, "Song.cdg", TestFiles.SimpleCdg(3));
 
         await new KaraokeConverter(SmallOptions()).ConvertAsync(mp3, dir.File("trimmed.mp4"));
-        AssertValidMp4(dir.File("trimmed.mp4"), 320, 240, expectedSeconds: 4); // the lyrics + 1 s of silence
+        AssertValidMp4(dir.File("trimmed.mp4"), 320, 240, expectedSeconds: 5); // the lyrics + 2 s of silence
 
         var keep = SmallOptions();
         keep.TrimTrailingSilence = false;
@@ -214,6 +214,20 @@ public class EndToEndTests
         TestFiles.WriteTemp(dir.Path, "Song.cdg", TestFiles.SimpleCdg(3));
         await new KaraokeConverter(SmallOptions()).ConvertAsync(mp3, dir.File("out.mp4"));
         AssertValidMp4(dir.File("out.mp4"), 320, 240, expectedSeconds: 8);
+    }
+
+    [Fact]
+    public async Task Mp3Cdg_OtherDataAfterTheAudio_StillConverts()
+    {
+        if (!HasFfmpeg) return;
+        using var dir = new TempDir();
+        var mp3 = dir.File("Song.mp3");
+        MakeTone(mp3, 4);
+        // Hundreds of KB of non-audio data after the last frame (ffprobe then guesses a longer song).
+        using (var f = new FileStream(mp3, FileMode.Append)) f.Write(new byte[400_000]);
+        TestFiles.WriteTemp(dir.Path, "Song.cdg", TestFiles.SimpleCdg(4));
+        await new KaraokeConverter(SmallOptions()).ConvertAsync(mp3, dir.File("out.mp4"));
+        AssertValidMp4(dir.File("out.mp4"), 320, 240, expectedSeconds: 4);
     }
 
     // ---- helpers ----

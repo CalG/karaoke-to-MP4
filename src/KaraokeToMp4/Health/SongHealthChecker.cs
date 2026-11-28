@@ -344,7 +344,8 @@ public static class SongHealthChecker
 
         var mp3 = Audio.Mp3Inspector.Inspect(audio);
         details.Add($"MP3: {mp3.Frames:N0} frames, {mp3.Duration:m\\:ss\\.f}" +
-                    (mp3.DamagedBytes > 0 ? $", {mp3.DamagedBytes:N0} bytes outside valid frames" : ""));
+                    (mp3.DamagedBytes > 0 ? $", {mp3.DamagedBytes:N0} bytes outside valid frames" : "") +
+                    (mp3.TrailingBytes > 0 ? $", {mp3.TrailingBytes:N0} bytes of other data after the audio (ignored)" : ""));
         if (mp3.Problem != null)
         {
             problems.Add("MP3: " + mp3.Problem);
@@ -352,18 +353,33 @@ public static class SongHealthChecker
         }
 
         var diff = report.Duration - mp3.Duration;
+        var trim = Audio.Mp3Silence.TrimPoint(audio, report.Duration, SilenceKept);
         if (diff < TimeSpan.Zero && diff.Duration() > LengthTolerance(mp3.Duration))
         {
-            // The graphics end first. Many rips carry a few seconds of silence at the end of the MP3:
-            // if that's all that plays after the lyrics (give or take SilenceGrace), it's a repair -
-            // trimming the silence (Repair; conversions do it too), not damage.
-            if (Audio.Mp3Silence.TrimPoint(audio, report.Duration, SilenceGrace, SilenceKept) is { } end)
+            // The graphics end first. Many rips carry several seconds of silence at the end of the MP3:
+            // if that's all that plays after the lyrics (give or take a fade-out of SilenceGrace), it's a
+            // repair - trimming the silence (Repair; conversions do it too), not damage.
+            var sound = Audio.Mp3Silence.SoundAfter(audio, report.Duration);
+            if (sound <= SilenceGrace)
             {
-                details.Add($"The MP3 runs {(-diff).TotalSeconds:F0} s past the graphics, all of it silence: " +
-                            $"repairing trims it to {end:m\\:ss} (1 s into the silence).");
-                repairs?.Add(SilenceTrimmed);
+                var what = sound > TimeSpan.FromSeconds(0.2) ? $"a {sound.TotalSeconds:F1} s fade-out and then silence" : "all of it silence";
+                if (trim is { } end)
+                {
+                    details.Add($"The MP3 runs {(-diff).TotalSeconds:F0} s past the graphics, {what}: " +
+                                $"repairing trims it to {end:m\\:ss} ({SilenceKept.TotalSeconds:0} s of silence kept).");
+                    repairs?.Add(SilenceTrimmed);
+                }
+                else
+                {
+                    details.Add($"The MP3 runs {(-diff).TotalSeconds:F0} s past the graphics, {what} (already trimmed).");
+                }
                 return problems;
             }
+        }
+        if (trim is { } cut)
+        {
+            details.Add($"The MP3 ends in {(mp3.Duration - cut + SilenceKept).TotalSeconds:F0} s of silence: " +
+                        $"converting trims it to {SilenceKept.TotalSeconds:0} s (ending at {cut:m\\:ss}).");
         }
         if (diff.Duration() > LengthTolerance(report.Duration > mp3.Duration ? report.Duration : mp3.Duration))
         {
@@ -375,13 +391,16 @@ public static class SongHealthChecker
     }
 
     /// <summary>
-    /// When the MP3 runs past the graphics, how much sound (not silence) it may play after the lyrics
-    /// end and still count as the same length. Default 2 s.
+    /// When the MP3 runs past the graphics, how much sound (not silence: a fade-out) it may play after
+    /// the lyrics end and still count as the same length. Default 3 s.
     /// </summary>
-    public static TimeSpan SilenceGrace { get; set; } = TimeSpan.FromSeconds(2);
+    public static TimeSpan SilenceGrace { get; set; } = TimeSpan.FromSeconds(3);
 
-    /// <summary>How much of the MP3's trailing silence a repair keeps after the lyrics. Default 1 s.</summary>
-    public static TimeSpan SilenceKept { get; set; } = TimeSpan.FromSeconds(1);
+    /// <summary>
+    /// How much of the MP3's trailing silence a repair keeps, after both the lyrics and the music have
+    /// ended. Default 2 s.
+    /// </summary>
+    public static TimeSpan SilenceKept { get; set; } = TimeSpan.FromSeconds(2);
 
     /// <summary>The repair named in a summary when the MP3's trailing silence gets trimmed.</summary>
     public const string SilenceTrimmed = "time mismatched, silence trimmed";
@@ -478,14 +497,14 @@ public static class SongHealthChecker
     /// The new zip uses standard Deflate compression.
     /// </summary>
     /// <summary>
-    /// The MP3 with the silence after the lyrics trimmed (to <see cref="SilenceKept"/> into it), or null
+    /// The MP3 with its trailing silence trimmed (to <see cref="SilenceKept"/> after the lyrics and the music), or null
     /// when it isn't an MP3 or there's nothing to trim.
     /// </summary>
     private static byte[]? TrimmedMp3(string audioName, byte[] mp3, byte[] cdg)
     {
         if (!audioName.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) return null;
         var graphics = TimeSpan.FromSeconds(cdg.Length / (double)CdgDecoder.PacketSize / 300);
-        return Audio.Mp3Silence.TrimPoint(mp3, graphics, SilenceGrace, SilenceKept) is { } end
+        return Audio.Mp3Silence.TrimPoint(mp3, graphics, SilenceKept) is { } end
             ? Audio.Mp3Silence.TrimAfter(mp3, end)
             : null;
     }

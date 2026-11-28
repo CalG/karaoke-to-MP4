@@ -3,7 +3,8 @@ namespace KaraokeToMp4.Audio;
 /// <summary>
 /// Measures how much of the end of an MP3 is silence, without decoding it: each Layer III frame's side
 /// information says how much sound data each granule carries, and an encoder writes silence as
-/// granules with (next to) no data. Quiet music still carries data, so it isn't mistaken for silence.
+/// granules with no "big values" (some, at a constant bitrate, still pad them with filler bits). Quiet
+/// music still carries big values, so it isn't mistaken for silence.
 /// </summary>
 public static class Mp3Silence
 {
@@ -28,21 +29,28 @@ public static class Mp3Silence
     }
 
     /// <summary>
-    /// When an MP3 runs on past the graphics (<paramref name="graphics"/> long) and all of the extra is
-    /// silence (give or take <paramref name="grace"/>): where to end it - <paramref name="kept"/> into the
-    /// silence after the lyrics. Null when it shouldn't be trimmed (no silence, sound after the lyrics,
-    /// or nothing to gain).
+    /// Where to end an MP3 whose end is silence, so that at most <paramref name="kept"/> of silence plays
+    /// after both the graphics (<paramref name="graphics"/> long) and the music have ended. Music is never
+    /// cut. Null when there's nothing worth trimming (less than half a second to gain).
     /// </summary>
-    public static TimeSpan? TrimPoint(ReadOnlySpan<byte> mp3, TimeSpan graphics, TimeSpan grace, TimeSpan kept)
+    public static TimeSpan? TrimPoint(ReadOnlySpan<byte> mp3, TimeSpan graphics, TimeSpan kept)
     {
         var (duration, silence) = Measure(mp3);
-        if (duration <= graphics || silence <= TimeSpan.Zero || duration - graphics > silence + grace)
+        if (duration <= graphics || silence <= TimeSpan.Zero)
         {
             return null;
         }
         var silenceStart = duration - silence;
         var end = (silenceStart > graphics ? silenceStart : graphics) + kept;
         return end < duration - TimeSpan.FromSeconds(0.5) ? end : null;
+    }
+
+    /// <summary>How much sound (not silence) the MP3 plays after the graphics end (zero when none).</summary>
+    public static TimeSpan SoundAfter(ReadOnlySpan<byte> mp3, TimeSpan graphics)
+    {
+        var (duration, silence) = Measure(mp3);
+        var after = duration - silence - graphics;
+        return after > TimeSpan.Zero ? after : TimeSpan.Zero;
     }
 
     /// <summary>
@@ -133,7 +141,7 @@ public static class Mp3Silence
         return new FrameInfo(length, samples, rate, mpeg1, mono, crc);
     }
 
-    /// <summary>Reads each granule / channel's data size and global gain from the side information.</summary>
+    /// <summary>Silent when no granule / channel carries sound data (big values) in the side information.</summary>
     private static bool IsSilent(ReadOnlySpan<byte> d, int pos, FrameInfo f)
     {
         var bits = new BitReader(d[(pos + 4 + (f.Crc ? 2 : 0))..]);
@@ -152,8 +160,9 @@ public static class Mp3Silence
             for (var c = 0; c < channels; c++)
             {
                 var part23 = bits.Read(12);
-                bits.Skip(9 + 8); // big_values, global_gain
-                if (part23 > EmptyBits)
+                var bigValues = bits.Read(9);
+                bits.Skip(8); // global_gain
+                if (part23 > EmptyBits && bigValues > 0)
                 {
                     return false; // this granule carries sound
                 }

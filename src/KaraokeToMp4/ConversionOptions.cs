@@ -86,14 +86,14 @@ public sealed class ConversionOptions
     public bool WriteHealthTag { get; set; } = true;
 
     /// <summary>
-    /// MP3+G: when the MP3 runs on past the graphics and all of that extra is silence (see
-    /// <see cref="Health.SongHealthChecker.SilenceGrace"/>), end the MP4 <see cref="SilenceKept"/>
-    /// into the silence instead of carrying it all. Default true.
+    /// MP3+G: when the MP3 ends in silence after the graphics, end the MP4 <see cref="SilenceKept"/>
+    /// into that silence (after both the lyrics and the music; music is never cut) instead of carrying
+    /// it all. Default true.
     /// </summary>
     public bool TrimTrailingSilence { get; set; } = true;
 
-    /// <summary>How much of the trailing silence is kept when it's trimmed. Default 1 s.</summary>
-    public TimeSpan SilenceKept { get; set; } = TimeSpan.FromSeconds(1);
+    /// <summary>How much of the trailing silence is kept when it's trimmed. Default 2 s.</summary>
+    public TimeSpan SilenceKept { get; set; } = TimeSpan.FromSeconds(2);
 
     internal ConversionOptions Clone() => (ConversionOptions)MemberwiseClone();
 
