@@ -14,12 +14,40 @@ namespace KaraokeToMp4.Audio;
 public sealed record Mp3Report(int Frames, TimeSpan Duration, long AudioBytes, long DamagedBytes, int DamagedSections, bool EndsMidFrame,
     long TrailingBytes = 0)
 {
+    /// <summary>Places where the frames break off in the middle of the audio (not junk before the first frame).</summary>
+    public int Breaks { get; init; }
+
+    /// <summary>Bytes inside the audio that aren't frames, i.e. where music may be missing.</summary>
+    public long BrokenBytes { get; init; }
+
+    /// <summary>Where the first break is (null when there's none).</summary>
+    public TimeSpan? FirstBreakAt { get; init; }
+
+    /// <summary>Roughly how much music those bytes held: the rest of the song plays this much early.</summary>
+    public TimeSpan MissingEstimate => Frames == 0 || BrokenBytes == 0 ? TimeSpan.Zero
+        : TimeSpan.FromSeconds(Duration.TotalSeconds / Frames * BrokenBytes / Math.Max(1.0, (double)FrameBytes / Frames));
+
+    /// <summary>Bytes taken by the valid frames.</summary>
+    public long FrameBytes { get; init; }
+
+    /// <summary>Offset of the first frame and the end of the last one (the audio, without tags or other data).</summary>
+    public int AudioStart { get; init; }
+
+    /// <inheritdoc cref="AudioStart"/>
+    public int AudioEnd { get; init; }
+
+    /// <summary>Sample rate of the frames (0 when there are none).</summary>
+    public int SampleRate { get; init; }
+
     /// <summary>
     /// A description of what's wrong, or null when the audio looks intact. Small amounts of junk (a few
     /// KB, e.g. leftover tag padding) are tolerated.
     /// </summary>
     public string? Problem =>
         Frames == 0 ? "no MP3 audio frames found" :
+        Breaks > 0
+            ? $"music missing: the audio breaks off in {Breaks} place{(Breaks == 1 ? "" : "s")}{(FirstBreakAt is { } at ? $" (from {at:m\\:ss})" : "")}, " +
+              $"about {Math.Max(0.1, MissingEstimate.TotalSeconds):0.#} s lost, so the rest of the song runs early" :
         DamagedBytes > Math.Max(8192, AudioBytes / 200) || DamagedSections > 3
             ? $"the audio has {DamagedSections} damaged section{(DamagedSections == 1 ? "" : "s")} ({DamagedBytes:N0} bytes)"
             : null;
@@ -74,6 +102,9 @@ public static class Mp3Inspector
         double seconds = 0;
         bool endsMidFrame = false;
         long trailing = 0;
+        int audioStart = pos, audioEnd = pos, breaks = 0;
+        long broken = 0, frameBytes = 0;
+        TimeSpan? firstBreak = null;
 
         while (pos < end)
         {
@@ -89,6 +120,8 @@ public static class Mp3Inspector
                 frames++;
                 seconds += (double)f.Samples / f.SampleRate;
                 pos += f.Length;
+                frameBytes += f.Length;
+                audioEnd = pos;
                 continue;
             }
 
@@ -100,11 +133,18 @@ public static class Mp3Inspector
                 break;
             }
             sections++;
+            breaks++;
+            broken += next - pos;
+            firstBreak ??= TimeSpan.FromSeconds(seconds);
             damaged += next - pos;
             pos = next;
         }
 
-        return new Mp3Report(frames, TimeSpan.FromSeconds(seconds), audioBytes, damaged, sections, endsMidFrame, trailing);
+        return new Mp3Report(frames, TimeSpan.FromSeconds(seconds), audioBytes, damaged, sections, endsMidFrame, trailing)
+        {
+            Breaks = breaks, BrokenBytes = broken, FirstBreakAt = firstBreak, FrameBytes = frameBytes,
+            AudioStart = audioStart, AudioEnd = audioEnd, SampleRate = first.SampleRate,
+        };
     }
 
     private static Frame? Parse(ReadOnlySpan<byte> d, int pos)

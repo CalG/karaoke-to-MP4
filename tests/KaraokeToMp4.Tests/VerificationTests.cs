@@ -13,6 +13,7 @@ public class Mp3InspectorTests
         var rnd = new Random(count);
         rnd.NextBytes(frame.AsSpan(4));
         for (int i = 4; i < frame.Length; i++) if (frame[i] == 0xFF) frame[i] = 0x7F; // no false syncs inside
+        frame.AsSpan(4, 32).Clear(); // empty side information: decodes as silence (the rest is ancillary data)
         return Enumerable.Repeat(frame, count).SelectMany(f => f).ToArray();
     }
 
@@ -107,12 +108,14 @@ public class CannotVerifyTests
     }
 
     [Fact]
-    public void GraphicsMuchShorterThanAudio_CannotRepair()
+    public void GraphicsMuchShorterThanSilentAudio_IsTheSilenceRepair()
     {
         using var dir = new TempDir();
+        // These test frames are silent: the extra 30 s is silence, trimmed by a repair. (Music running on
+        // past the graphics is covered with a real tone in Mp3SilenceTests.)
         var health = SongHealthChecker.Check(Pair(dir, TestFiles.SimpleCdg(30), Mp3InspectorTests.Mp3(60)));
-        Assert.Equal(SongHealthStatus.CannotRepair, health.Status);
-        Assert.Contains("s longer than the graphics. Cannot detect if this was intentional.", health.Summary);
+        Assert.Equal(SongHealthStatus.Repairable, health.Status);
+        Assert.Contains(SongHealthChecker.SilenceTrimmed, health.Summary);
     }
 
     [Fact]
@@ -132,7 +135,7 @@ public class CannotVerifyTests
         var broken = mp3[..(417 * 300)].Concat(junk).Concat(mp3[(417 * 300)..]).ToArray();
         var health = SongHealthChecker.Check(Pair(dir, TestFiles.SimpleCdg(21), broken));
         Assert.Equal(SongHealthStatus.CannotRepair, health.Status);
-        Assert.Contains("damaged section", health.Summary);
+        Assert.Contains("music missing", health.Summary);
     }
 
     [Fact]
@@ -152,8 +155,9 @@ public class CannotVerifyTests
         using var dir = new TempDir();
         var cdg = TestFiles.SimpleCdg(20);
         for (int i = 0; i < cdg.Length; i += 24) KaraokeToMp4.Cdg.CdgParity.ComputeParity(cdg.AsSpan(i, 24));
-        // Even with an MP3 that isn't checked (placeholder bytes), a verifiable .cdg means "No issues".
-        Assert.Equal(SongHealthStatus.NoIssues, SongHealthChecker.Check(Pair(dir, cdg, new byte[100])).Status);
+        Assert.Equal(SongHealthStatus.NoIssues, SongHealthChecker.Check(Pair(dir, cdg, Mp3InspectorTests.Mp3(20))).Status);
+        // Verified graphics don't vouch for the music: an "MP3" with no audio in it is caught.
+        Assert.Equal(HealthGroup.ErrorMusicDamaged, SongHealthGroups.Check(Pair(dir, cdg, new byte[100])).Group);
     }
 }
 
@@ -246,11 +250,12 @@ public class PartlyRepairableTests
     }
 
     [Fact]
-    public void UndamagedGraphics_DoNotReadTheAudio()
+    public void UndamagedGraphics_StillCheckTheMusic()
     {
         using var dir = new TempDir();
-        // A placeholder "MP3" is never looked at when the graphics are fine (keeps scans fast).
-        Assert.Equal(SongHealthStatus.NoIssues, SongHealthChecker.Check(Pair(dir, Cdg(), new byte[10])).Status);
+        // Verified graphics don't vouch for the music: a placeholder "MP3" is caught.
+        Assert.Equal(HealthGroup.ErrorMusicDamaged, SongHealthGroups.Check(Pair(dir, Cdg(), new byte[10])).Group);
+        Assert.Equal(SongHealthStatus.NoIssues, SongHealthChecker.Check(Pair(dir, Cdg(), Mp3InspectorTests.Mp3(60))).Status);
     }
 }
 

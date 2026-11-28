@@ -59,8 +59,10 @@ public class SongArchiveTests
         var path = CopyFixture(dir, fixture);
         Assert.Contains(path, SongHealthChecker.FindSongs(new[] { dir.Path }));
         var health = SongHealthChecker.Check(path);
-        Assert.Equal(SongHealthStatus.NoIssues, health.Status);
         Assert.Equal(kind, health.Kind);
+        // Both files were read: the graphics checked out; the fixtures' audio is a placeholder, not music.
+        Assert.Contains(health.Details, d => d.Contains("packets (") && d.Contains("error-correction data: yes"));
+        Assert.Contains("MP3: no MP3 audio frames found", health.Summary);
         Assert.Equal(KaraokeFormat.Mp3Cdg, KaraokeConverter.DetectFormat(path));
     }
 
@@ -89,7 +91,7 @@ public class SongArchiveTests
 
         var after = SongHealthChecker.RepairAll(path);
         Assert.Equal(new[] { "Song A.zip", "Song B.zip" }, after.Select(r => r.FileName).OrderBy(n => n));
-        Assert.All(after, r => Assert.Equal(SongHealthStatus.NoIssues, r.Status));
+        Assert.All(after, r => Assert.Contains("MP3: no MP3 audio frames found", r.Summary)); // placeholder audio, graphics fine
 
         // The new zips use standard compression that System.IO.Compression (and every zip tool) can read.
         using var zip = ZipFile.OpenRead(dir.File("Song A.zip"));

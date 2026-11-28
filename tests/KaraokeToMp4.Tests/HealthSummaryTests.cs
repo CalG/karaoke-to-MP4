@@ -199,6 +199,7 @@ public class Mp3SilenceTests
         var cdg = MakeSong(dir, 10, "sine=frequency=440:duration=16:sample_rate=44100");
         if (cdg == "") return;
         Assert.Equal(SongHealthGroups.CdgShorterReason, SongHealthGroups.Check(cdg).Reason);
+        Assert.Contains("the MP3 is 6 s longer than the graphics. Cannot detect if this was intentional", SongHealthChecker.Check(cdg).Summary);
     }
 
     [Fact]

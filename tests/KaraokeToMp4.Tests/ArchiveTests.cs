@@ -42,7 +42,7 @@ public class ArchiveTests
     public void ZipWithCustomExtension_IsFoundCheckedAndConvertible()
     {
         using var dir = new TempDir();
-        var path = MakeZip(dir.File("Artist - Song.mp3gz"), ("Artist - Song.mp3", new byte[200]), ("Artist - Song.cdg", Cdg()));
+        var path = MakeZip(dir.File("Artist - Song.mp3gz"), ("Artist - Song.mp3", Mp3InspectorTests.Mp3(1)), ("Artist - Song.cdg", Cdg()));
 
         Assert.Contains(path, SongHealthChecker.FindSongs(new[] { dir.Path }));
         var health = SongHealthChecker.Check(path);
@@ -70,8 +70,8 @@ public class ArchiveTests
     public void Backups_AreNotScanned()
     {
         using var dir = new TempDir();
-        MakeZip(dir.File("a.zip.bak"), ("a.mp3", new byte[10]), ("a.cdg", Cdg()));
-        MakeZip(dir.File("b.mp3gz.bak2"), ("b.mp3", new byte[10]), ("b.cdg", Cdg()));
+        MakeZip(dir.File("a.zip.bak"), ("a.mp3", Mp3InspectorTests.Mp3(1)), ("a.cdg", Cdg()));
+        MakeZip(dir.File("b.mp3gz.bak2"), ("b.mp3", Mp3InspectorTests.Mp3(1)), ("b.cdg", Cdg()));
         Assert.Empty(SongHealthChecker.FindSongs(new[] { dir.Path }));
     }
 
@@ -79,7 +79,7 @@ public class ArchiveTests
     public void SinglePairWithDifferentNames_IsOneSong()
     {
         using var dir = new TempDir();
-        var path = MakeZip(dir.File("x.zip"), ("track01.mp3", new byte[100]), ("Some Song.cdg", Cdg()));
+        var path = MakeZip(dir.File("x.zip"), ("track01.mp3", Mp3InspectorTests.Mp3(1)), ("Some Song.cdg", Cdg()));
         Assert.Equal(SongHealthStatus.NoIssues, SongHealthChecker.Check(path).Status);
     }
 
@@ -88,8 +88,8 @@ public class ArchiveTests
     {
         using var dir = new TempDir();
         var path = MakeZip(dir.File("Disc 1.mp3gz"),
-            ("Song A.mp3", new byte[100]), ("Song A.cdg", Cdg(damaged: true)),
-            ("Song B.mp3", new byte[120]), ("Song B.cdg", Cdg()),
+            ("Song A.mp3", Mp3InspectorTests.Mp3(1)), ("Song A.cdg", Cdg(damaged: true)),
+            ("Song B.mp3", Mp3InspectorTests.Mp3(1)), ("Song B.cdg", Cdg()),
             ("readme.txt", "x"u8.ToArray()));
 
         var before = SongHealthChecker.Check(path);
@@ -112,8 +112,8 @@ public class ArchiveTests
     {
         using var dir = new TempDir();
         var path = MakeZip(dir.File("Song A.zip"),
-            ("Song A.mp3", new byte[100]), ("Song A.cdg", Cdg()),
-            ("Song B.mp3", new byte[100]), ("Song B.cdg", Cdg()));
+            ("Song A.mp3", Mp3InspectorTests.Mp3(1)), ("Song A.cdg", Cdg()),
+            ("Song B.mp3", Mp3InspectorTests.Mp3(1)), ("Song B.cdg", Cdg()));
 
         var after = SongHealthChecker.RepairAll(path, keepBackup: false);
         Assert.Equal(new[] { "Song A.zip", "Song B.zip" }, after.Select(r => r.FileName).OrderBy(n => n));
@@ -126,7 +126,7 @@ public class ArchiveTests
     {
         using var dir = new TempDir();
         var path = MakeZip(dir.File("mixed.zip"),
-            ("A.mp3", new byte[100]), ("A.cdg", Cdg()), ("Bonus.mp3", new byte[100]));
+            ("A.mp3", Mp3InspectorTests.Mp3(1)), ("A.cdg", Cdg()), ("Bonus.mp3", Mp3InspectorTests.Mp3(1)));
 
         var after = SongHealthChecker.RepairAll(path);
         Assert.Contains(after, r => r.FileName == "A.zip" && r.Status == SongHealthStatus.NoIssues);

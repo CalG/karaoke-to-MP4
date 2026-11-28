@@ -214,6 +214,18 @@ public static class SongHealthGroups
         {
             return "MP3 cut off (shorter than the lyrics)";
         }
+        if (s.Contains("noise burst", StringComparison.OrdinalIgnoreCase))
+        {
+            return "MP3 damaged: loud noise bursts";
+        }
+        if (s.Contains("music missing", StringComparison.OrdinalIgnoreCase))
+        {
+            return "MP3 damaged: music missing";
+        }
+        if (s.Contains("decoder can't play", StringComparison.OrdinalIgnoreCase))
+        {
+            return "MP3 damaged: music skips";
+        }
         if (s.Contains("MP3:", StringComparison.Ordinal) || s.Contains("audio is damaged", StringComparison.OrdinalIgnoreCase))
         {
             return "MP3 damaged";

@@ -169,7 +169,7 @@ public sealed class FfmpegLocatorTests : IDisposable
     {
         FfmpegLocator.Release = null;
         using var dir = new TempDir();
-        var mp3 = TestFiles.WriteTemp(dir.Path, "Song.mp3", new byte[10]);
+        var mp3 = TestFiles.WriteTemp(dir.Path, "Song.mp3", Mp3InspectorTests.Mp3(1));
         TestFiles.WriteTemp(dir.Path, "Song.cdg", TestFiles.SimpleCdg(1));
 
         bool asked = false;

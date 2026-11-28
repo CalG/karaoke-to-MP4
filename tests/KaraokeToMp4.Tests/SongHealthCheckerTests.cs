@@ -96,7 +96,7 @@ public class SongHealthCheckerTests
         {
             var path = dir.File(name);
             using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
-            if (audio) using (var s = zip.CreateEntry("Song.mp3").Open()) s.Write(new byte[100]);
+            if (audio) using (var s = zip.CreateEntry("Song.mp3").Open()) s.Write(Mp3InspectorTests.Mp3(1));
             if (cdg) using (var s = zip.CreateEntry("Song.cdg").Open()) s.Write(CdgWithParity());
             using (var s = zip.CreateEntry("readme.txt").Open()) s.Write("x"u8);
             return path;

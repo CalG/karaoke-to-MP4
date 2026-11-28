@@ -281,11 +281,16 @@ public static class SongHealthChecker
             details.Add("Damage at " + string.Join(", ", times.Take(30)) + (report.DamageTimes.Count > 30 ? ", ..." : ""));
         }
 
+        loadAudio = Remember(loadAudio);
         if (!report.HasParity) return CheckWithoutParity(path, kind, report, details, loadAudio);
 
         bool graphicsDamaged = report.Repairable > 0 || report.Unrepairable > 0;
         if (!graphicsDamaged)
         {
+            // Verified graphics say nothing about the music: damaged music (missing or noisy) blocks the song.
+            if (MusicProblems(loadAudio, details) is { Count: > 0 } music)
+                return new SongHealth(path, kind, SongHealthStatus.CannotRepair,
+                    "The graphics check out, but the audio is damaged: " + string.Join("; ", music) + ".", details);
             return report.TrailingBytes > 0
                 ? new SongHealth(path, kind, SongHealthStatus.Repairable, "File ends mid-packet.", details)
                 : new SongHealth(path, kind, SongHealthStatus.NoIssues, report.Summary, details);
@@ -342,15 +347,13 @@ public static class SongHealthChecker
             return problems;
         }
 
-        var mp3 = Audio.Mp3Inspector.Inspect(audio);
-        details.Add($"MP3: {mp3.Frames:N0} frames, {mp3.Duration:m\\:ss\\.f}" +
-                    (mp3.DamagedBytes > 0 ? $", {mp3.DamagedBytes:N0} bytes outside valid frames" : "") +
-                    (mp3.TrailingBytes > 0 ? $", {mp3.TrailingBytes:N0} bytes of other data after the audio (ignored)" : ""));
-        if (mp3.Problem != null)
+        var music = MusicProblems(() => (audioName, audio), details);
+        if (music.Count > 0)
         {
-            problems.Add("MP3: " + mp3.Problem);
+            problems.AddRange(music);
             return problems;
         }
+        var mp3 = Audio.Mp3Inspector.Inspect(audio);
 
         var diff = report.Duration - mp3.Duration;
         var trim = Audio.Mp3Silence.TrimPoint(audio, report.Duration, SilenceKept);
@@ -408,6 +411,72 @@ public static class SongHealthChecker
 
     /// <summary>The repair named in a summary when the MP3's trailing silence gets trimmed.</summary>
     public const string SilenceTrimmed = "time mismatched, silence trimmed";
+
+    /// <summary>
+    /// Decode each MP3 with ffmpeg to find damage the frame structure can't show (noise bursts, frames
+    /// that won't decode). Default true; when ffmpeg can't be found the check is skipped and the details say so.
+    /// </summary>
+    public static bool DecodeAudio { get; set; } = true;
+
+    /// <summary>The ffmpeg to decode with; null finds it with <see cref="Video.FfmpegLocator.TryLocate"/>.</summary>
+    public static string? FfmpegPath { get; set; }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<byte[], List<string>> MusicChecked = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<byte[], List<string>> MusicDetails = new();
+
+    private static Func<(string Name, byte[] Data)> Remember(Func<(string Name, byte[] Data)> load)
+    {
+        (string Name, byte[] Data)? loaded = null;
+        return () => loaded ??= load();
+    }
+
+    /// <summary>
+    /// Whether the music itself is damaged so that it must not be played: music missing (the frames break
+    /// off, so the rest runs early against the lyrics), frames the decoder can't play, or loud noise bursts.
+    /// Each problem starts with "MP3: ". Adds the MP3's detail line. Empty for audio that isn't MP3.
+    /// </summary>
+    private static List<string> MusicProblems(Func<(string Name, byte[] Data)> loadAudio, List<string> details)
+    {
+        var (name, audio) = loadAudio();
+        if (!name.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) return new List<string>();
+        if (MusicChecked.TryGetValue(audio, out var known) && MusicDetails.TryGetValue(audio, out var knownDetails))
+        {
+            foreach (var d in knownDetails.Where(d => !details.Contains(d))) details.Add(d);
+            return new List<string>(known);
+        }
+
+        var problems = new List<string>();
+        var added = new List<string>();
+        var mp3 = Audio.Mp3Inspector.Inspect(audio);
+        added.Add($"MP3: {mp3.Frames:N0} frames, {mp3.Duration:m\\:ss\\.f}" +
+                  (mp3.DamagedBytes > 0 ? $", {mp3.DamagedBytes:N0} bytes outside valid frames" : "") +
+                  (mp3.TrailingBytes > 0 ? $", {mp3.TrailingBytes:N0} bytes of other data after the audio (ignored)" : ""));
+        if (mp3.Problem != null) problems.Add("MP3: " + mp3.Problem);
+
+        if (mp3.Frames > 0 && DecodeAudio)
+        {
+            var ffmpeg = FfmpegPath ?? Video.FfmpegLocator.TryLocate()?.FfmpegPath;
+            var decoded = ffmpeg is null ? null
+                : Audio.Mp3DecodeCheck.Run(audio[mp3.AudioStart..mp3.AudioEnd], mp3.SampleRate, ffmpeg);
+            if (decoded is null)
+            {
+                added.Add("MP3 not decoded (ffmpeg not found): noise bursts and undecodable frames can't be ruled out.");
+            }
+            else
+            {
+                added.Add($"MP3 decoded: {decoded.Decoded:m\\:ss\\.f}, peak {Math.Round(20 * Math.Log10(Math.Max(decoded.Peak, 1e-6)), 1):+0.0;-0.0;0.0} dBFS" +
+                          (decoded.DecoderErrors > 0 ? $", {decoded.DecoderErrors} decoder error{(decoded.DecoderErrors == 1 ? "" : "s")}" : "") +
+                          (decoded.Bursts.Count > 0 ? $", {decoded.Bursts.Count} noise burst{(decoded.Bursts.Count == 1 ? "" : "s")}" : ""));
+                if (decoded.Problem is { } p && !(mp3.Problem != null && decoded.Bursts.Count == 0))
+                    problems.Insert(decoded.Bursts.Count > 0 ? 0 : problems.Count, "MP3: " + p);
+            }
+        }
+
+        details.AddRange(added);
+        MusicChecked.AddOrUpdate(audio, problems);
+        MusicDetails.AddOrUpdate(audio, added);
+        return new List<string>(problems);
+    }
 
     /// <summary>Allowed difference between the .cdg and MP3 lengths before one of them counts as cut off.</summary>
     private static TimeSpan LengthTolerance(TimeSpan length) =>

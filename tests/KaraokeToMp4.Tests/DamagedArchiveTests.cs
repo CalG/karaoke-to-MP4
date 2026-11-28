@@ -23,9 +23,8 @@ public class DamagedArchiveTests
         using var ms = new MemoryStream();
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
         {
-            // Random (incompressible) audio, so offsets in the zip are predictable.
-            var audio = new byte[5000];
-            new Random(1).NextBytes(audio);
+            // Real (silent) MP3 frames, about 0.3 s.
+            var audio = Mp3InspectorTests.Frames(12);
             using (var s = zip.CreateEntry("Song.mp3").Open()) s.Write(audio);
             using (var s = zip.CreateEntry("Song.cdg").Open()) s.Write(Cdg());
         }

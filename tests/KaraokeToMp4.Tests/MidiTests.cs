@@ -81,9 +81,9 @@ public class MidiTests
     public void DetectFormat_FindsCdgPairs()
     {
         using var dir = new TempDir();
-        var mp3 = TestFiles.WriteTemp(dir.Path, "Song.mp3", new byte[10]);
+        var mp3 = TestFiles.WriteTemp(dir.Path, "Song.mp3", Mp3InspectorTests.Mp3(1));
         var cdg = TestFiles.WriteTemp(dir.Path, "Song.cdg", new byte[24]);
-        var lone = TestFiles.WriteTemp(dir.Path, "Other.mp3", new byte[10]);
+        var lone = TestFiles.WriteTemp(dir.Path, "Other.mp3", Mp3InspectorTests.Mp3(1));
 
         Assert.Equal(KaraokeFormat.Mp3Cdg, KaraokeConverter.DetectFormat(mp3));
         Assert.Equal(KaraokeFormat.Mp3Cdg, KaraokeConverter.DetectFormat(cdg));
