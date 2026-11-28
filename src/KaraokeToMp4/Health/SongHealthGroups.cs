@@ -172,7 +172,8 @@ public static class SongHealthGroups
         }
         var noParity = s.StartsWith("No error-correction", StringComparison.OrdinalIgnoreCase)
                        || s.StartsWith("Only partial error-correction", StringComparison.OrdinalIgnoreCase);
-        if (s.Contains("graphics are", StringComparison.OrdinalIgnoreCase) && s.Contains("shorter than the MP3", StringComparison.OrdinalIgnoreCase)
+        if ((s.Contains("longer than the graphics", StringComparison.OrdinalIgnoreCase)
+             || s.Contains("graphics are", StringComparison.OrdinalIgnoreCase) && s.Contains("shorter than the MP3", StringComparison.OrdinalIgnoreCase)) // older wording
             && !s.Contains("invalid graphics", StringComparison.OrdinalIgnoreCase) && !s.Contains("off-screen", StringComparison.OrdinalIgnoreCase))
         {
             // Only the lengths disagree (the .cdg ends early): the song plays, the lyrics may stop early.
@@ -195,7 +196,7 @@ public static class SongHealthGroups
             return true; // KAR / MIDI "can't repair" is the music file itself
         }
         return s.Contains("MP3:", StringComparison.Ordinal)
-               || s.Contains("the MP3 is", StringComparison.OrdinalIgnoreCase)
+               || s.Contains("shorter than the graphics", StringComparison.OrdinalIgnoreCase)
                || s.Contains("audio is damaged", StringComparison.OrdinalIgnoreCase)
                || s.StartsWith("Can't open the archive", StringComparison.OrdinalIgnoreCase)
                || s.Contains("password-protected", StringComparison.OrdinalIgnoreCase)
@@ -209,7 +210,7 @@ public static class SongHealthGroups
     private static string MusicReason(SongHealth health)
     {
         var s = health.Summary;
-        if (s.Contains("the MP3 is", StringComparison.OrdinalIgnoreCase))
+        if (s.Contains("shorter than the graphics", StringComparison.OrdinalIgnoreCase))
         {
             return "MP3 cut off (shorter than the lyrics)";
         }

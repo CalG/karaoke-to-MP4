@@ -389,8 +389,7 @@ public static class SongHealthChecker
         {
             problems.Add(diff > TimeSpan.Zero
                 ? $"the MP3 is {diff.TotalSeconds:F0} s shorter than the graphics ({mp3.Duration:m\\:ss} vs {report.Duration:m\\:ss}): the audio is probably cut off"
-                : $"the graphics are {(-diff).TotalSeconds:F0} s shorter than the MP3 ({report.Duration:m\\:ss} vs {mp3.Duration:m\\:ss}): " +
-                  "usually a closing screen (a logo) left up while the music plays out - if the lyrics stop before the singing does, the .cdg is cut off");
+                : $"the MP3 is {(-diff).TotalSeconds:F0} s longer than the graphics. Cannot detect if this was intentional");
         }
         return problems;
     }

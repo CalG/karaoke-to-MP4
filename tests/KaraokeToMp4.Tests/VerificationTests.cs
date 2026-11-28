@@ -112,7 +112,7 @@ public class CannotVerifyTests
         using var dir = new TempDir();
         var health = SongHealthChecker.Check(Pair(dir, TestFiles.SimpleCdg(30), Mp3InspectorTests.Mp3(60)));
         Assert.Equal(SongHealthStatus.CannotRepair, health.Status);
-        Assert.Contains("closing screen", health.Summary);
+        Assert.Contains("s longer than the graphics. Cannot detect if this was intentional.", health.Summary);
     }
 
     [Fact]

@@ -16,6 +16,7 @@ public class HealthGroupTests
     [InlineData(SongHealthStatus.NoIssues, "OK - no damage found", HealthGroup.PlayableVerified, "")]
     [InlineData(SongHealthStatus.CannotVerify, "No error-correction data, so graphics damage can't be ruled out.", HealthGroup.PlayableNotVerified, "no error-correction data")]
     [InlineData(SongHealthStatus.CannotRepair, "No error-correction data, and the graphics are 12 s shorter than the MP3 (3:01 vs 3:13): the .cdg is probably cut off.", HealthGroup.PlayableNotVerified, "CDG shorter than the MP3")]
+    [InlineData(SongHealthStatus.CannotRepair, "No error-correction data, and the MP3 is 12 s longer than the graphics. Cannot detect if this was intentional.", HealthGroup.PlayableNotVerified, "CDG shorter than the MP3")]
     [InlineData(SongHealthStatus.OnlyMusic, "The .cdg file is empty (music only).", HealthGroup.PlayableNoLyrics, "")]
     [InlineData(SongHealthStatus.Repairable, "1,234 damaged packets (all repairable).", HealthGroup.ErrorRepaired, "1,234 bad CDG frames")]
     [InlineData(SongHealthStatus.CannotRepair, "No error-correction data, and 17 invalid graphics instructions; 3 graphics tiles drawn off-screen.", HealthGroup.ErrorCannotVerify, "17 invalid CDG instructions, 3 CDG tiles off-screen")]
