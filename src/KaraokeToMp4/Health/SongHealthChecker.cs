@@ -99,8 +99,26 @@ public static class SongHealthChecker
         }
     }
 
-    /// <summary>Checks one song (see <see cref="FindSongs"/> for which paths count as songs).</summary>
-    public static SongHealth Check(string path)
+    /// <summary>
+    /// Version of the checking rules. Bumped whenever a change can give a song a different result, so
+    /// results remembered by a <see cref="SongHealthCache"/> under older rules are checked again.
+    /// </summary>
+    public const int RulesVersion = 1;
+
+    /// <summary>
+    /// Where results are remembered, so each song's full check is done once (null: always check).
+    /// <see cref="Check"/> uses it; <see cref="CheckNow"/> doesn't.
+    /// </summary>
+    public static SongHealthCache? Cache { get; set; }
+
+    /// <summary>
+    /// Checks one song (see <see cref="FindSongs"/> for which paths count as songs), or returns its
+    /// remembered result when <see cref="Cache"/> is set and the song hasn't changed.
+    /// </summary>
+    public static SongHealth Check(string path) => Cache is { } cache ? cache.GetOrCheck(path, CheckNow) : CheckNow(path);
+
+    /// <summary>Checks one song in full, ignoring <see cref="Cache"/>.</summary>
+    public static SongHealth CheckNow(string path)
     {
         try
         {
