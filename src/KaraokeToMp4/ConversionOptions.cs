@@ -75,6 +75,28 @@ public sealed class ConversionOptions
     /// <summary>Genre tag written to the MP4 (null or empty to omit). Default "Karaoke".</summary>
     public string? MetadataGenre { get; set; } = "Karaoke";
 
+    /// <summary>A comment tag for the MP4 (when <see cref="WriteMetadata"/>). Default: none (but see <see cref="WriteHealthTag"/>).</summary>
+    public string? MetadataComment { get; set; }
+
+    /// <summary>
+    /// When there's no <see cref="MetadataComment"/>, write the song health check's result as the MP4's
+    /// comment ("KaraokeToMp4: Playable · not verified: ... (CDG 3:01, MP3 3:13)"; see
+    /// <see cref="Health.HealthSummary.ToTag"/>), so it travels with the file. Default true.
+    /// </summary>
+    public bool WriteHealthTag { get; set; } = true;
+
+    /// <summary>
+    /// MP3+G: when the MP3 ends in silence after the graphics, end the MP4 <see cref="SilenceKept"/>
+    /// into that silence (after both the lyrics and the music; music is never cut) instead of carrying
+    /// it all. Default true.
+    /// </summary>
+    public bool TrimTrailingSilence { get; set; } = true;
+
+    /// <summary>How much of the trailing silence is kept when it's trimmed. Default 2 s.</summary>
+    public TimeSpan SilenceKept { get; set; } = TimeSpan.FromSeconds(2);
+
+    internal ConversionOptions Clone() => (ConversionOptions)MemberwiseClone();
+
     /// <summary>
     /// Receives non-fatal warnings, e.g. "the file is truncated" for a damaged MIDI file that is still
     /// converted as far as it goes. May be called from a worker thread.

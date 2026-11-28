@@ -37,7 +37,8 @@ internal sealed class FfmpegVideoWriter : IAsyncDisposable
         string audioPath,
         string outputPath,
         string? videoFilter,
-        SongInfo? songInfo = null)
+        SongInfo? songInfo = null,
+        TimeSpan? duration = null)
     {
         var args = new List<string>
         {
@@ -74,6 +75,12 @@ internal sealed class FfmpegVideoWriter : IAsyncDisposable
             "-map_metadata", "-1",
             "-shortest",
         });
+        if (duration is { } limit)
+        {
+            // End here (e.g. a song's trailing silence trimmed off).
+            args.Add("-t");
+            args.Add(limit.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture));
+        }
 
         foreach (var (key, value) in MetadataFor(options, songInfo))
         {
@@ -191,6 +198,7 @@ internal sealed class FfmpegVideoWriter : IAsyncDisposable
         if (info?.HasTitle == true) yield return ("title", OneLine(info.Title!));
         if (info?.HasArtist == true) yield return ("artist", OneLine(info.Artist!));
         if (!string.IsNullOrWhiteSpace(options.MetadataGenre)) yield return ("genre", OneLine(options.MetadataGenre));
+        if (!string.IsNullOrWhiteSpace(options.MetadataComment)) yield return ("comment", OneLine(options.MetadataComment));
     }
 
     private static string OneLine(string s) => string.Join(' ', s.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)).Trim();

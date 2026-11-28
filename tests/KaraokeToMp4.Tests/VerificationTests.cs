@@ -49,6 +49,20 @@ public class Mp3InspectorTests
     }
 
     [Fact]
+    public void OtherDataAfterTheAudio_IsNotDamage()
+    {
+        // Some files carry hundreds of KB of non-audio data between the last frame and the ID3v1 tag.
+        var extra = new byte[350_000];
+        extra[100] = 0x4B; extra[5000] = 0x01;
+        var v1 = "TAG"u8.ToArray().Concat(new byte[125]);
+        var r = Mp3Inspector.Inspect(Frames(400).Concat(extra).Concat(v1).ToArray());
+        Assert.Equal(400, r.Frames);
+        Assert.Equal(350_000, r.TrailingBytes);
+        Assert.Equal(0, r.DamagedBytes);
+        Assert.Null(r.Problem);
+    }
+
+    [Fact]
     public void ToleratesACutOffLastFrame()
     {
         var data = Frames(100);
@@ -98,7 +112,7 @@ public class CannotVerifyTests
         using var dir = new TempDir();
         var health = SongHealthChecker.Check(Pair(dir, TestFiles.SimpleCdg(30), Mp3InspectorTests.Mp3(60)));
         Assert.Equal(SongHealthStatus.CannotRepair, health.Status);
-        Assert.Contains(".cdg is probably cut off", health.Summary);
+        Assert.Contains("s longer than the graphics. Cannot detect if this was intentional.", health.Summary);
     }
 
     [Fact]

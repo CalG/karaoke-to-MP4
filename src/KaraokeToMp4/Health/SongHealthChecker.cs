@@ -151,7 +151,12 @@ public static class SongHealthChecker
         {
             var data = File.ReadAllBytes(path);
             CdgInspector.RepairInPlace(data);
-            ReplaceFile(path, WholePackets(data), keepBackup);
+            var repaired = WholePackets(data);
+            if (!repaired.AsSpan().SequenceEqual(File.ReadAllBytes(path)))
+                ReplaceFile(path, repaired, keepBackup);
+            // An MP3 that runs on past the graphics in silence: trimmed (the original kept as .bak).
+            if (CdgConverter.FindAudioForCdg(path) is { } audio && TrimmedMp3(audio, File.ReadAllBytes(audio), repaired) is { } trimmed)
+                ReplaceFile(audio, trimmed, keepBackup);
         }
         else if (MidiExtensions.Contains(ext))
         {
@@ -288,7 +293,9 @@ public static class SongHealthChecker
 
         // The disc was damaged (scratches, or a drive that reads the CD+G subcode badly): check the audio too.
         int damagedPackets = report.Repairable + report.Unrepairable;
-        var audioProblems = CheckAudio(report, details, loadAudio);
+        var silenceRepairs = new List<string>();
+        var audioProblems = CheckAudio(report, details, loadAudio, silenceRepairs);
+        var silenceNote = silenceRepairs.Count > 0 ? $"; MP3 {SilenceTrimmed}" : "";
         if (audioProblems.Count > 0)
             return new SongHealth(path, kind, SongHealthStatus.CannotRepair,
                 $"{damagedPackets:N0} damaged graphics packets, and the audio is damaged too: " + string.Join("; ", audioProblems) + ".", details);
@@ -299,7 +306,7 @@ public static class SongHealthChecker
         if (report.Unrepairable == 0)
             return new SongHealth(path, kind, SongHealthStatus.Repairable,
                 $"{report.Repairable:N0} damaged packet{(report.Repairable == 1 ? "" : "s")} (all repairable{rebuilt})" +
-                (report.TrailingBytes > 0 ? "; file ends mid-packet" : "") + ".", details);
+                (report.TrailingBytes > 0 ? "; file ends mid-packet" : "") + silenceNote + ".", details);
 
         // Some packets are beyond repair. If they are only a small share, the repaired song is still usable:
         // the lost packets are left blank (small gaps in the graphics).
@@ -308,7 +315,7 @@ public static class SongHealthChecker
         if (lost <= MaxUnrepairableShare)
             return new SongHealth(path, kind, SongHealthStatus.Repairable,
                 $"Partly repairable: {report.Repairable:N0} damaged packets can be repaired{rebuilt}; {report.Unrepairable:N0} ({lost:P2}) can't " +
-                "and will be left blank (small gaps in the graphics). The audio is intact.", details);
+                "and will be left blank (small gaps in the graphics). The audio is intact" + silenceNote + ".", details);
         return new SongHealth(path, kind, SongHealthStatus.CannotRepair,
             $"{report.Unrepairable:N0} graphics packets ({lost:P1}) are too damaged to repair" +
             (report.Repairable > 0 ? $" ({report.Repairable:N0} others repairable)" : "") + ".", details);
@@ -324,7 +331,8 @@ public static class SongHealthChecker
     /// Checks the song's audio: MP3 frames intact, and the same length as the graphics. Adds a detail line
     /// and returns the problems found (empty when the audio is fine or isn't an MP3, which can't be checked).
     /// </summary>
-    private static List<string> CheckAudio(CdgReport report, List<string> details, Func<(string Name, byte[] Data)> loadAudio)
+    private static List<string> CheckAudio(CdgReport report, List<string> details, Func<(string Name, byte[] Data)> loadAudio,
+        List<string>? repairs = null)
     {
         var problems = new List<string>();
         var (audioName, audio) = loadAudio();
@@ -336,7 +344,8 @@ public static class SongHealthChecker
 
         var mp3 = Audio.Mp3Inspector.Inspect(audio);
         details.Add($"MP3: {mp3.Frames:N0} frames, {mp3.Duration:m\\:ss\\.f}" +
-                    (mp3.DamagedBytes > 0 ? $", {mp3.DamagedBytes:N0} bytes outside valid frames" : ""));
+                    (mp3.DamagedBytes > 0 ? $", {mp3.DamagedBytes:N0} bytes outside valid frames" : "") +
+                    (mp3.TrailingBytes > 0 ? $", {mp3.TrailingBytes:N0} bytes of other data after the audio (ignored)" : ""));
         if (mp3.Problem != null)
         {
             problems.Add("MP3: " + mp3.Problem);
@@ -344,14 +353,61 @@ public static class SongHealthChecker
         }
 
         var diff = report.Duration - mp3.Duration;
+        var trim = Audio.Mp3Silence.TrimPoint(audio, report.Duration, SilenceKept);
+        if (diff < TimeSpan.Zero && diff.Duration() > LengthTolerance(mp3.Duration))
+        {
+            // The graphics end first. Many rips carry several seconds of silence at the end of the MP3:
+            // if that's all that plays after the lyrics (give or take a fade-out of SilenceGrace), it's a
+            // repair - trimming the silence (Repair; conversions do it too), not damage.
+            var sound = Audio.Mp3Silence.SoundAfter(audio, report.Duration);
+            if (sound <= SilenceGrace)
+            {
+                var what = sound > TimeSpan.FromSeconds(0.2) ? $"a {sound.TotalSeconds:F1} s fade-out and then silence" : "all of it silence";
+                if (trim is { } end)
+                {
+                    details.Add($"The MP3 runs {(-diff).TotalSeconds:F0} s past the graphics, {what}: " +
+                                $"repairing trims it to {end:m\\:ss} ({SilenceKept.TotalSeconds:0} s of silence kept).");
+                    repairs?.Add(SilenceTrimmed);
+                }
+                else
+                {
+                    details.Add($"The MP3 runs {(-diff).TotalSeconds:F0} s past the graphics, {what} (already trimmed).");
+                }
+                return problems;
+            }
+        }
+        if (trim is { } cut)
+        {
+            details.Add($"The MP3 ends in {(mp3.Duration - cut + SilenceKept).TotalSeconds:F0} s of silence: " +
+                        $"converting trims it to {SilenceKept.TotalSeconds:0} s (ending at {cut:m\\:ss}).");
+        }
+        // Graphics shorter than the music is normal on many discs (SoundChoice ends on its logo and the
+        // player leaves it up). It can't be told from a .cdg cut off at a page change or an instrumental
+        // break without reading the picture, so it's reported, not called damage. (A download cut off
+        // mid-way usually also leaves a partial packet, which is reported as damage.)
         if (diff.Duration() > LengthTolerance(report.Duration > mp3.Duration ? report.Duration : mp3.Duration))
         {
             problems.Add(diff > TimeSpan.Zero
                 ? $"the MP3 is {diff.TotalSeconds:F0} s shorter than the graphics ({mp3.Duration:m\\:ss} vs {report.Duration:m\\:ss}): the audio is probably cut off"
-                : $"the graphics are {(-diff).TotalSeconds:F0} s shorter than the MP3 ({report.Duration:m\\:ss} vs {mp3.Duration:m\\:ss}): the .cdg is probably cut off");
+                : $"the MP3 is {(-diff).TotalSeconds:F0} s longer than the graphics. Cannot detect if this was intentional");
         }
         return problems;
     }
+
+    /// <summary>
+    /// When the MP3 runs past the graphics, how much sound (not silence: a fade-out) it may play after
+    /// the lyrics end and still count as the same length. Default 3 s.
+    /// </summary>
+    public static TimeSpan SilenceGrace { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// How much of the MP3's trailing silence a repair keeps, after both the lyrics and the music have
+    /// ended. Default 2 s.
+    /// </summary>
+    public static TimeSpan SilenceKept { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>The repair named in a summary when the MP3's trailing silence gets trimmed.</summary>
+    public const string SilenceTrimmed = "time mismatched, silence trimmed";
 
     /// <summary>Allowed difference between the .cdg and MP3 lengths before one of them counts as cut off.</summary>
     private static TimeSpan LengthTolerance(TimeSpan length) =>
@@ -375,20 +431,23 @@ public static class SongHealthChecker
         if (report.QUnrepairable > 0)
             problems.Add($"{report.QUnrepairable:N0} packet{(report.QUnrepairable == 1 ? " has a" : "s have")} damaged instruction{(report.QUnrepairable == 1 ? "" : "s")} (shown by the partial check data) that can't be repaired");
 
-        // 2. Audio: every MP3 frame present and intact, and the same length as the graphics.
-        problems.AddRange(CheckAudio(report, details, loadAudio));
+        // 2. Audio: every MP3 frame present and intact, and the same length as the graphics (or only
+        //    silence after the lyrics, which a repair trims).
+        var audioRepairs = new List<string>();
+        problems.AddRange(CheckAudio(report, details, loadAudio, audioRepairs));
 
         string what = report.HasQParityOnly ? "Only partial error-correction data" : "No error-correction data";
         if (problems.Count > 0)
             return new SongHealth(path, kind, SongHealthStatus.CannotRepair,
                 $"{what}, and " + string.Join("; ", problems) + ".", details);
 
-        if (report.QRepaired > 0 || report.TrailingBytes > 0)
+        if (report.QRepaired > 0 || report.TrailingBytes > 0 || audioRepairs.Count > 0)
             return new SongHealth(path, kind, SongHealthStatus.Repairable,
                 string.Join("; ", new[]
                 {
                     report.QRepaired > 0 ? $"{report.QRepaired:N0} damaged instruction{(report.QRepaired == 1 ? "" : "s")} can be repaired with the partial check data" : null,
                     report.TrailingBytes > 0 ? "file ends mid-packet" : null,
+                    audioRepairs.Count > 0 ? $"The MP3 runs on past the graphics in silence: {SilenceTrimmed}" : null,
                 }.Where(x => x != null)) + ". The rest can't be verified (no full error-correction data).", details);
 
         details.Add(report.HasQParityOnly
@@ -441,6 +500,19 @@ public static class SongHealthChecker
     /// Rewrites a single-song zip with its .cdg repaired, keeping every other file (and the file dates).
     /// The new zip uses standard Deflate compression.
     /// </summary>
+    /// <summary>
+    /// The MP3 with its trailing silence trimmed (to <see cref="SilenceKept"/> after the lyrics and the music), or null
+    /// when it isn't an MP3 or there's nothing to trim.
+    /// </summary>
+    private static byte[]? TrimmedMp3(string audioName, byte[] mp3, byte[] cdg)
+    {
+        if (!audioName.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) return null;
+        var graphics = TimeSpan.FromSeconds(cdg.Length / (double)CdgDecoder.PacketSize / 300);
+        return Audio.Mp3Silence.TrimPoint(mp3, graphics, SilenceKept) is { } end
+            ? Audio.Mp3Silence.TrimAfter(mp3, end)
+            : null;
+    }
+
     private static void RebuildZip(string zipPath, bool keepBackup)
     {
         var temp = zipPath + ".repairing";
@@ -449,15 +521,25 @@ public static class SongHealthChecker
             using (var archive = SongArchive.Open(zipPath))
             using (var target = ZipFile.Open(temp, ZipArchiveMode.Create))
             {
-                var cdg = archive.FindSongs()[0].Cdg;
+                var song = archive.FindSongs()[0];
+                var cdg = song.Cdg;
+                byte[]? repairedCdg = null;
+                if (cdg != null)
+                {
+                    repairedCdg = cdg.ReadAllBytes();
+                    CdgInspector.RepairInPlace(repairedCdg);
+                    repairedCdg = WholePackets(repairedCdg);
+                }
                 foreach (var entry in archive.Entries)
                 {
                     byte[]? replacement = null;
                     if (entry == cdg)
                     {
-                        replacement = entry.ReadAllBytes();
-                        CdgInspector.RepairInPlace(replacement);
-                        replacement = WholePackets(replacement);
+                        replacement = repairedCdg;
+                    }
+                    else if (entry == song.Audio && repairedCdg != null)
+                    {
+                        replacement = TrimmedMp3(entry.Name, entry.ReadAllBytes(), repairedCdg); // silence after the lyrics
                     }
                     CopyEntry(entry, target, replacement, keepFolders: true);
                 }

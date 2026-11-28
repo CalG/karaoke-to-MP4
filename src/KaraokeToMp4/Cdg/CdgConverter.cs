@@ -49,8 +49,19 @@ public sealed class CdgConverter
 
         // Run the video for as long as the longer of the two streams; ffmpeg's -shortest
         // then trims to the audio so the song is never cut off early or padded with silence.
-        var audioDuration = await MediaProbe.TryGetDurationAsync(tools, audioPath, cancellationToken).ConfigureAwait(false);
+        // An MP3's length comes from walking its frames: ffprobe estimates it from the file size, which
+        // is wrong when other data is appended after the audio (the video would then outrun the audio).
+        var mp3 = audioPath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ? TryRead(audioPath) : null;
+        var audioDuration = mp3 is not null && Audio.Mp3Silence.Measure(mp3).Duration is { } walked && walked > TimeSpan.Zero
+            ? walked
+            : await MediaProbe.TryGetDurationAsync(tools, audioPath, cancellationToken).ConfigureAwait(false);
         var duration = audioDuration is { } a && a > decoder.Duration ? a : decoder.Duration;
+        var limit = TrailingSilenceEnd(mp3, decoder.Duration, audioDuration);
+        if (limit is { } end)
+        {
+            _options.OnWarning?.Invoke($"{Path.GetFileName(audioPath)}: {(duration - end).TotalSeconds:F0} s of silence after the lyrics trimmed off.");
+            duration = end;
+        }
         long totalFrames = (long)Math.Ceiling(duration.TotalSeconds * _options.FrameRate);
 
         bool crop = _options.CdgCropBorder;
@@ -62,7 +73,7 @@ public sealed class CdgConverter
             $"scale={_options.Width}:{_options.Height}:force_original_aspect_ratio=decrease:flags={_options.CdgScaleAlgorithm}," +
             $"pad={_options.Width}:{_options.Height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1";
 
-        await using var writer = FfmpegVideoWriter.Start(_options, tools, frameW, frameH, audioPath, outputPath, filter, songInfo);
+        await using var writer = FfmpegVideoWriter.Start(_options, tools, frameW, frameH, audioPath, outputPath, filter, songInfo, limit);
         for (long n = 0; n < totalFrames; n++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -76,6 +87,33 @@ public sealed class CdgConverter
         }
         await writer.CompleteAsync(cancellationToken).ConfigureAwait(false);
         progress?.Report(new ConversionProgress(ConversionStage.Completed, duration, duration));
+    }
+
+    /// <summary>
+    /// Where to end an MP3+G whose MP3 ends in silence (<see cref="ConversionOptions.TrimTrailingSilence"/>):
+    /// <see cref="ConversionOptions.SilenceKept"/> into the silence after both the lyrics and the music.
+    /// Null to keep the whole MP3 (not an MP3, not longer than the graphics, or no silence to trim).
+    /// </summary>
+    private TimeSpan? TrailingSilenceEnd(byte[]? mp3, TimeSpan graphics, TimeSpan? audioDuration)
+    {
+        if (!_options.TrimTrailingSilence || mp3 is null || audioDuration is not { } audio || audio <= graphics)
+        {
+            return null;
+        }
+        var end = Audio.Mp3Silence.TrimPoint(mp3, graphics, _options.SilenceKept);
+        return end is { } e && e < audio ? e : null;
+    }
+
+    private static byte[]? TryRead(string path)
+    {
+        try
+        {
+            return File.ReadAllBytes(path);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
