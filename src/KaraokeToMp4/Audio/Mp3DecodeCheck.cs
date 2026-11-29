@@ -73,6 +73,7 @@ public static class Mp3DecodeCheck
         try
         {
             process = Process.Start(psi)!;
+            BackgroundPriority.Lower(process); // a background check: playback and recording go first
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or FileNotFoundException)
         {

@@ -157,3 +157,30 @@ public class DamagedMusicDecodeTests
         }
     }
 }
+
+public class BackgroundPriorityTests
+{
+    [Fact]
+    public void LoweringAThread_IsUndoneAfterwards_AndOffDoesNothing()
+    {
+        var before = Thread.CurrentThread.Priority;
+        using (BackgroundPriority.Thread(lower: false))
+            Assert.Equal(before, Thread.CurrentThread.Priority);
+        using (BackgroundPriority.Thread(lower: true))
+        {
+            // Lowered where the platform allows it (Linux may not): never raised.
+            Assert.True(Thread.CurrentThread.Priority <= ThreadPriority.BelowNormal || Thread.CurrentThread.Priority == before);
+        }
+        Assert.Equal(before, Thread.CurrentThread.Priority);
+    }
+
+    [Fact]
+    public void LoweringAProcess_NeverThrows_EvenOnceItExited()
+    {
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("dotnet", "--version")
+            { RedirectStandardOutput = true, UseShellExecute = false })!;
+        BackgroundPriority.Lower(p);
+        p.WaitForExit();
+        BackgroundPriority.Lower(p); // exited: quietly ignored
+    }
+}

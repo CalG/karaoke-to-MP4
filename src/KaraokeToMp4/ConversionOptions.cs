@@ -95,6 +95,13 @@ public sealed class ConversionOptions
     /// <summary>How much of the trailing silence is kept when it's trimmed. Default 2 s.</summary>
     public TimeSpan SilenceKept { get; set; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>
+    /// Run the conversion below normal priority (ffmpeg, and the frame rendering / audio synthesis), so an
+    /// app playing or recording at the same time goes first. On an idle machine it's as fast as ever.
+    /// Default false.
+    /// </summary>
+    public bool LowPriority { get; set; }
+
     internal ConversionOptions Clone() => (ConversionOptions)MemberwiseClone();
 
     /// <summary>

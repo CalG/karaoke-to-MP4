@@ -105,9 +105,13 @@ public sealed class MidiKaraokeConverter
 
                 tempWav = Path.Combine(Path.GetTempPath(), $"karaoke-to-mp4-{Guid.NewGuid():N}.wav");
                 var midiFile = midiPath;
-                duration = await Task.Run(() => MidiAudioRenderer.RenderToWav(
-                    midiFile, soundFont, tempWav, _options.MidiSampleRate,
-                    _options.MidiTailSeconds, progress, cancellationToken), cancellationToken).ConfigureAwait(false);
+                duration = await Task.Run(() =>
+                {
+                    using var low = BackgroundPriority.Thread(_options.LowPriority);
+                    return MidiAudioRenderer.RenderToWav(
+                        midiFile, soundFont, tempWav, _options.MidiSampleRate,
+                        _options.MidiTailSeconds, progress, cancellationToken);
+                }, cancellationToken).ConfigureAwait(false);
                 audioPath = tempWav;
             }
 
@@ -122,7 +126,8 @@ public sealed class MidiKaraokeConverter
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var t = TimeSpan.FromSeconds((double)n / _options.FrameRate);
-                renderer.Render(t).CopyTo(frame);
+                using (BackgroundPriority.Thread(_options.LowPriority))
+                    renderer.Render(t).CopyTo(frame);
                 await writer.WriteFrameAsync(frame, cancellationToken).ConfigureAwait(false);
 
                 if (progress != null && n % _options.FrameRate == 0)

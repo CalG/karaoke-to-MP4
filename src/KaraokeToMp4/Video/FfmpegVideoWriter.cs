@@ -114,6 +114,7 @@ internal sealed class FfmpegVideoWriter : IAsyncDisposable
                 $"Could not start ffmpeg ('{tools.FfmpegPath}'). Install ffmpeg or set ConversionOptions.FfmpegPath.", ex);
         }
 
+        if (options.LowPriority) BackgroundPriority.Lower(process);
         var writer = new FfmpegVideoWriter(process, frameWidth * frameHeight * 4);
         process.ErrorDataReceived += (_, e) => writer.OnStderr(e.Data);
         process.OutputDataReceived += (_, _) => { };

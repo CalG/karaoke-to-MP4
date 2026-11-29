@@ -78,8 +78,11 @@ public sealed class CdgConverter
         {
             cancellationToken.ThrowIfCancellationRequested();
             var t = TimeSpan.FromSeconds((double)(n + 1) / _options.FrameRate);
-            decoder.AdvanceTo(t);
-            decoder.RenderBgra(frame, crop);
+            using (BackgroundPriority.Thread(_options.LowPriority))
+            {
+                decoder.AdvanceTo(t);
+                decoder.RenderBgra(frame, crop);
+            }
             await writer.WriteFrameAsync(frame, cancellationToken).ConfigureAwait(false);
 
             if (progress != null && n % _options.FrameRate == 0)
